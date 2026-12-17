@@ -1,0 +1,440 @@
+import { parse } from "./document.js";
+import * as drive from "./drive.js";
+import * as google from "./google.js";
+
+const $ = id => document.getElementById(id);
+const PRIVACY = "הקובץ נקרא בדפדפן שלך ולא נשמר באתר. טקסט השאלון נשלח ל-Google. בשימוש חינמי Google רשאית להשתמש בו לשיפור מוצריה, ובודקים אנושיים עשויים לקרוא אותו. אין להעלות מבחן חסוי או פרטים אישיים של תלמידים.";
+const state = { hasKey: Boolean(google.load("key")), parts: [], nextId: 1, name: "שאלון", review: [], recording: null, busy: null };
+const player = new Audio();  // one part
+const full = new Audio();    // the whole text
+let previewButton = null;
+
+function say(el, text, isError = false) {
+  el.textContent = text;
+  el.classList.toggle("error", isError);
+}
+
+/* Steps: key (once) -> file -> text and recording */
+function show(changeKey = false) {
+  stopPreview();
+  const ready = state.hasKey && !changeKey;
+  $("keySection").hidden = ready;
+  $("back").hidden = !(state.hasKey && changeKey);
+  $("modeBar").hidden = !state.hasKey;
+  $("replaceKey").hidden = $("deleteKey").hidden = !ready;
+  $("fileSection").hidden = $("usage").hidden = !ready;
+  for (const id of ["voiceSection", "partsSection", "dock"]) $(id).hidden = !(ready && state.parts.length);
+  full.pause();
+  if (!ready) return;
+  if (drive.enabled) drive.prepare().catch(() => {});  // explained when the button is pressed
+  if (state.parts.length) drawParts();  // text areas can only be sized while visible
+  drawUsage();
+}
+
+const settings = () => ({ voice: $("voice").value, gender: $("gender").value, speed: +$("speed").value });
+
+/* Parts */
+function stopPreview() {
+  player.pause();
+  if (previewButton) previewButton.textContent = "האזנה";
+  previewButton = null;
+}
+player.onended = stopPreview;
+
+function drawParts() {
+  stopPreview();
+  $("parts").replaceChildren(...state.parts.map((part, i) => {
+    const el = $("partTemplate").content.cloneNode(true).firstElementChild;
+    const get = s => el.querySelector(s), area = get("textarea"), status = get(".status");
+    get(".title").value = part.title;
+    get(".title").oninput = e => { part.title = e.target.value; };
+    get(".include").checked = part.include;
+    el.classList.toggle("off", !part.include);
+    get(".include").onchange = e => { part.include = e.target.checked; el.classList.toggle("off", !part.include); };
+    area.value = part.text;
+    const fit = () => { area.style.height = "auto"; area.style.height = area.scrollHeight + 4 + "px"; };
+    area.oninput = () => { part.text = area.value; fit(); };
+    requestAnimationFrame(fit);
+
+    get(".listen").onclick = async e => {
+      const button = e.currentTarget, same = previewButton === button;
+      stopPreview();
+      if (same) return;
+      full.pause();
+      button.disabled = true;
+      say(status, "מכין הקראה…");
+      try {
+        const { blob } = await google.record([part.text], settings(), new AbortController().signal);
+        stopPreview();
+        URL.revokeObjectURL(player.src);
+        player.src = URL.createObjectURL(blob);
+        await player.play();
+        previewButton = button;
+        button.textContent = "עצירה";
+        say(status, "");
+      } catch (err) { say(status, err.message, true); }
+      button.disabled = false;
+      drawUsage();
+    };
+    get(".listen").hidden = state.parts.length === 1;  // the bar at the bottom plays the whole text
+    get(".split").onclick = () => {
+      const at = area.selectionStart, first = part.text.slice(0, at).trim(), rest = part.text.slice(at).trim();
+      if (!first || !rest) return say(status, "יש להציב את הסמן באמצע הטקסט, במקום הפיצול.");
+      part.text = first;
+      state.parts.splice(i + 1, 0, newPart({ title: part.title + " (המשך)", text: rest }));
+      drawParts();
+    };
+    get(".merge").hidden = i === state.parts.length - 1;
+    get(".merge").onclick = () => {
+      part.text += "\n" + state.parts[i + 1].text;
+      state.parts.splice(i + 1, 1);
+      drawParts();
+    };
+    return el;
+  }));
+}
+
+const newPart = p => ({ id: state.nextId++, title: p.title, text: p.text, include: true });
+
+async function load(text, read) {
+  if (state.parts.length && !confirm("לפתוח שאלון חדש? השינויים בטקסט הנוכחי יימחקו.")) return;
+  say($("fileStatus"), text);
+  $("warnings").hidden = true;
+  try {
+    const data = await read();
+    state.name = data.name.replace(/\.(docx|pdf)$/i, "");
+    state.parts = data.parts.map(newPart);
+    say($("fileStatus"), `${data.name}: הקובץ נפתח${state.parts.length > 1 ? ` ונמצאו בו ${state.parts.length} חלקים` : ""}. כדאי לעבור על הטקסט לפני ההאזנה.`);
+    $("warnings").replaceChildren(...data.warnings.map(w => Object.assign(document.createElement("li"), { textContent: w })));
+    $("warnings").hidden = !data.warnings.length;
+    say($("refineStatus"), "");
+    news("");
+    closeReview();
+    show();
+  } catch (err) {
+    say($("fileStatus"), err.message, true);
+  }
+}
+
+const openFile = file => file && load("קורא את הקובץ…", async () => {
+  if (!/\.(docx?|pdf)$/i.test(file.name)) throw new Error("אפשר לבחור קובץ Word (docx) או PDF.");
+  return { name: file.name, ...await parse(await file.arrayBuffer()) };
+});
+
+$("drive").hidden = !drive.enabled;
+$("drive").onclick = async () => {
+  $("drive").disabled = true;
+  say($("fileStatus"), "");
+  try {
+    const picked = await drive.pick();
+    if (picked) await load("מביא את הקובץ מ-Drive…", async () => ({ name: picked.name, ...await parse(await picked.read()) }));
+  } catch (err) { say($("fileStatus"), err.message, true); }
+  $("drive").disabled = false;
+};
+
+/* Bottom bar: what is happening now, seen from anywhere in the page */
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const TITLE = document.title;
+
+function busy(kind, text) {
+  clearInterval(busy.timer);
+  state.busy = kind;
+  awake(Boolean(kind));
+  $("work").hidden = !kind;
+  $("cancel").hidden = !kind;
+  document.body.classList.toggle("refining", kind === "refine");
+  $("editor").inert = kind === "refine";  // an edit made now would be lost when the suggestions arrive
+  document.title = kind ? "⏳ " + text : TITLE;
+  if (kind) {
+    const started = Date.now(), tick = () => {
+      const seconds = (Date.now() - started) / 1000;
+      $("workTime").textContent = "עברו " + clock(seconds) + (seconds > 90 ? ". עדיין עובד, שאלון ארוך או עומס אצל Google לוקחים יותר זמן." : "");
+    };
+    $("workText").textContent = text;
+    $("progress").removeAttribute("value");
+    news("");
+    tick();
+    busy.timer = setInterval(tick, 1000);
+  }
+  drawDock();
+}
+
+/* A phone that turns its screen off may cut the connection in the middle of a recording */
+let lock = null;
+async function awake(on) {
+  try {
+    if (on) lock = await navigator.wakeLock?.request("screen");
+    if (lock && !state.busy) { lock.release(); lock = null; }
+  } catch { /* not offered here */ }
+}
+
+function news(text, isError = false, go = false) {
+  $("news").hidden = !text;
+  $("news").classList.toggle("bad", isError);
+  $("newsText").textContent = text;
+  $("newsGo").hidden = !go;
+}
+$("newsClose").onclick = () => news("");
+$("newsGo").onclick = () => { news(""); $("partsSection").scrollIntoView(); };
+
+/* Today's use of the free Google quota */
+function drawUsage() {
+  const u = google.usage();
+  for (const [id, data, label] of [["speechMeter", u.speech, "הקלטות והאזנות"], ["textMeter", u.text, "שיפורי טקסט"]]) {
+    const [span, meter] = $(id).children, part = data.used / data.limit;
+    span.textContent = `${label} היום: ${data.used} מתוך כ-${data.limit} (${data.tokens.toLocaleString("he")} טוקנים)`;
+    Object.assign(meter, { max: data.limit, low: data.limit * .6, high: data.limit * .9, optimum: 0, value: data.used });
+    $(id).classList.toggle("near", part >= .7);
+  }
+  const left = Math.max(0, u.speech.limit - u.speech.used), textLeft = Math.max(0, u.text.limit - u.text.used);
+  const reset = new Date(u.reset).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+  const warn = [];
+  if (left <= 3) warn.push(left ? `נשארו רק כ-${left} הקלטות להיום.` : "מכסת ההקלטות להיום כנראה נגמרה.");
+  if (textLeft <= 4) warn.push(textLeft ? `נשארו רק כ-${textLeft} שיפורי טקסט להיום.` : "מכסת שיפורי הטקסט להיום כנראה נגמרה.");
+  $("usageNote").textContent = `${warn.join(" ")} המכסה מתחדשת בשעה ${reset}.`.trim();
+  $("usageNote").classList.toggle("error", warn.length > 0);
+  state.left = { count: left, reset };
+  drawDock();
+}
+
+/* AI changes: approve everything at once, or only the marked ones; the text around them can be typed over */
+function closeReview() {
+  state.review = [];
+  $("review").hidden = true;
+  $("editor").hidden = false;
+  drawDock();
+}
+
+const changesOf = review => review.flatMap(r => r.pieces.filter(p => typeof p !== "string"));
+
+/* Text between, before and after the changes, so there is a place to type everywhere */
+function spaced(pieces) {
+  const out = [""];
+  for (const p of pieces) {
+    if (typeof p === "string") out[out.length - 1] += p;
+    else out.push(p, "");
+  }
+  return out;
+}
+
+function drawReview() {
+  const all = changesOf(state.review), marks = new Map();
+  const buttons = () => {
+    const n = all.filter(c => c.on).length;
+    $("accept").textContent = n === all.length ? `אישור כל ${n} השינויים` : `אישור ${n} מתוך ${all.length} השינויים`;
+    $("accept").disabled = !n;
+    $("markAll").disabled = n === all.length;
+    $("markNone").disabled = !n;
+  };
+  const mark = (change, on) => { change.on = on; marks.get(change).setAttribute("aria-pressed", on); };
+  $("markAll").onclick = () => { all.forEach(c => mark(c, true)); buttons(); };
+  $("markNone").onclick = () => { all.forEach(c => mark(c, false)); buttons(); };
+  $("reviewText").replaceChildren(...state.review.flatMap(r => {
+    const title = document.createElement("h3"), text = document.createElement("div");
+    title.textContent = state.parts.find(p => p.id === r.id).title;
+    text.className = "prose";
+    text.append(...r.pieces.map((piece, i) => {
+      if (typeof piece === "string") {
+        const span = document.createElement("span");
+        span.textContent = piece;
+        span.contentEditable = "plaintext-only";
+        span.spellcheck = false;
+        span.setAttribute("role", "textbox");
+        span.setAttribute("aria-label", "טקסט לעריכה");
+        span.oninput = () => { r.pieces[i] = span.textContent; r.edited = true; span.classList.add("edited"); };
+        return span;
+      }
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "change" + (piece.safe ? "" : " wording");
+      b.title = piece.safe ? "ניקוד, פיסוק או קיצור" : "שימו לב: כאן השתנו מילים";
+      marks.set(piece, b);
+      mark(piece, true);
+      if (piece.old.trim()) b.append(Object.assign(document.createElement("del"), { textContent: piece.old }), " ");
+      b.append(piece.new.trim() ? Object.assign(document.createElement("ins"), { textContent: piece.new }) : "(מחיקה)");
+      b.onclick = () => { mark(piece, !piece.on); buttons(); };
+      return b;
+    }));
+    const out = [title, text];
+    if (r.note) {
+      const note = document.createElement("p");
+      note.className = "notice";
+      note.textContent = "הערות:\n" + r.note;
+      out.push(note);
+    }
+    return out;
+  }));
+  const wording = all.filter(c => !c.safe).length;
+  $("reviewCount").textContent = all.length ? `${all.length} שינויים מוצעים.` + (wording ? ` ב-${wording} מהם, במסגרת אדומה, השתנו גם מילים.` : "")
+    : "אין שינויים, יש רק הערות.";
+  for (const id of ["accept", "markAll", "markNone"]) $(id).hidden = !all.length;
+  $("rejectAll").textContent = all.length ? "דחיית השינויים" : "סיום";
+  buttons();
+  $("editor").hidden = true;
+  $("review").hidden = false;
+  drawDock();
+}
+
+function applyReview(chosen) {
+  for (const r of state.review)
+    state.parts.find(p => p.id === r.id).text = r.pieces.map(p => typeof p === "string" ? p : chosen(p) ? p.new : p.old).join("").trim();
+  const n = changesOf(state.review).filter(chosen).length, typed = state.review.some(r => r.edited);
+  closeReview();
+  drawParts();
+  say($("refineStatus"), (n ? `הוכנסו ${n} שינויים.` : "שינויי ה-AI לא הוכנסו.") + (typed ? " התיקונים שהקלדת נשמרו." : ""));
+  news("");
+  $("partsSection").scrollIntoView();
+}
+$("accept").onclick = () => {
+  const wording = changesOf(state.review).filter(c => c.on && !c.safe).length;
+  if (!wording || confirm(`ב-${wording} מהשינויים המסומנים השתנו גם מילים, ולא רק ניקוד ופיסוק. לאשר?`)) applyReview(c => c.on);
+};
+$("rejectAll").onclick = () => applyReview(() => false);
+
+let working = null;
+$("refine").onclick = async () => {
+  const parts = state.parts.filter(p => p.include && p.text.trim());
+  if (!parts.length || state.busy) return;
+  if (state.review.length) return news("יש קודם לאשר או לדחות את השינויים הקיימים.", true, true);
+  stopPreview();
+  full.pause();
+  say($("refineStatus"), "");
+  busy("refine", "הבינה המלאכותית משפרת את הטקסט…");
+  const stop = working = new AbortController();
+  try {
+    const { suggestions, tokens } = await google.refine(parts.map(({ id, text }) => ({ id, text })), $("wishes").value, stop.signal);
+    busy(null);
+    const used = ` השיפור השתמש ב-${tokens.toLocaleString("he")} טוקנים.`;
+    if (parts.every(p => state.parts.includes(p))) {  // the same questionnaire is still open
+      if (suggestions.length) {
+        state.review = parts.map(p => {
+          const found = suggestions.find(x => x.id === p.id);
+          return { id: p.id, note: found ? found.note : "", pieces: spaced(found ? found.pieces : [p.text]) };
+        });
+        drawReview();
+        news(`✓ השיפור מוכן: ${changesOf(state.review).length} שינויים מחכים לאישור שלך.` + used, false, true);
+      } else news("✓ הבדיקה הסתיימה. אין הצעות לשינוי." + used);
+    }
+  } catch (err) { busy(null); news(stop.signal.aborted ? "השיפור בוטל, והטקסט לא השתנה. ייתכן שהוא עדיין נספר במכסה." : "השיפור לא הצליח. " + err.message, !stop.signal.aborted); }
+  drawUsage();
+};
+
+/* The whole text: one recording, used both for listening and for downloading */
+function wanted() {
+  const parts = state.parts.filter(p => p.include && p.text.trim()).map(({ title, text }) => ({ title, text }));
+  return JSON.stringify({ ...settings(), name: state.name, parts });
+}
+const current = () => state.recording && state.recording.made === wanted() ? state.recording : null;
+
+function drawDock() {
+  const ready = current(), playing = !full.paused, blocked = Boolean(state.busy) || state.review.length > 0;
+  $("listenAll").textContent = playing ? "⏸ עצירה" : ready && full.currentTime > 0 && !full.ended ? "▶ המשך" : "▶ האזנה לכל הטקסט";
+  $("listenAll").disabled = blocked && !playing;
+  $("mp3").disabled = blocked;
+  $("refine").disabled = Boolean(state.busy);
+  $("track").hidden = !(ready || playing);
+  const left = state.left ? ` נשארו היום כ-${state.left.count} הקלטות.` : "";
+  $("dockNote").textContent = state.busy ? "" : state.review.length ? "כדי להאזין יש קודם לאשר או לדחות את השינויים."
+    : ready ? `ההקלטה מוכנה, ${clock(ready.seconds)} דקות.` + (ready.tokens ? ` היא השתמשה ב-${ready.tokens.toLocaleString("he")} טוקנים.` : "") + " לפני המבחן חשוב להאזין עד הסוף." + left
+    : state.recording ? "הטקסט או ההגדרות השתנו, ולכן תיווצר הקלטה חדשה." + left
+    : "ההאזנה וההורדה משתמשות באותה הקלטה. היא נוצרת פעם אחת, בלחיצה הראשונה." + left;
+}
+
+async function record() {
+  const ready = current();
+  if (ready) return ready;
+  const made = wanted(), body = JSON.parse(made);
+  if (!body.parts.length) throw new Error("לא נבחרו חלקים להקראה.");
+  stopPreview();
+  busy("record", "Google מקליטה את כל הטקסט. זה עשוי להימשך כמה דקות…");
+  const stop = working = new AbortController();
+  try {
+    const { blob, seconds, suspect, tokens } = await google.record(body.parts.map(p => p.text), body, stop.signal, (done, n, all) => {
+      $("progress").value = done;
+      if (all > 1) $("workText").textContent = `Google מקליטה את הטקסט, חלק ${n} מתוך ${all}…`;
+    });
+    if (state.recording) URL.revokeObjectURL(state.recording.url);
+    state.recording = { made, url: URL.createObjectURL(blob), name: body.name, seconds, tokens };
+    full.src = state.recording.url;
+    $("seek").max = seconds;
+    $("seek").value = 0;
+    if (suspect) news("אורך ההקלטה לא מתאים לאורך הטקסט. ייתכן שחלק נקטע או הוקרא פעמיים. חשוב להאזין עד הסוף.", true);
+    return state.recording;
+  } catch (err) {
+    if (!stop.signal.aborted) throw err;
+    news("ההקלטה בוטלה. ייתכן שהיא עדיין נספרה במכסה.");
+    return null;
+  } finally { busy(null); drawUsage(); }
+}
+
+const attempt = action => async () => {
+  try { await action(); } catch (err) { news(err.message, true); }
+  drawDock();
+};
+
+$("listenAll").onclick = attempt(async () => {
+  if (!full.paused) return full.pause();
+  const hadNews = !$("news").hidden;
+  if (!await record()) return;
+  if (hadNews && !$("news").classList.contains("bad")) news("");
+  stopPreview();
+  try { await full.play(); }
+  catch { news("✓ ההקלטה מוכנה. לחיצה על ▶ תתחיל את ההאזנה."); }  // the browser may refuse to start by itself after a long wait
+});
+
+function save(url, name) {
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  a.click();
+}
+$("mp3").onclick = attempt(async () => { const r = await record(); if (r) save(r.url, r.name + ".mp3"); });
+$("cancel").onclick = () => working.abort();
+
+full.onplay = full.onpause = full.onended = drawDock;
+full.ontimeupdate = () => {
+  if (document.activeElement !== $("seek") || !seeking) $("seek").value = full.currentTime;
+  $("clock").textContent = `${clock(full.currentTime)} / ${clock(full.duration || 0)}`;
+};
+full.onloadedmetadata = full.ontimeupdate;
+let seeking = false;
+$("seek").oninput = () => { seeking = true; };
+$("seek").onchange = () => { full.currentTime = +$("seek").value; seeking = false; };
+for (const type of ["input", "change", "click"]) document.querySelector("main").addEventListener(type, () => setTimeout(() => { if (state.parts.length) drawDock(); }));
+
+/* Page */
+$("back").onclick = () => show();
+$("replaceKey").onclick = () => show(true);
+$("whatIsKey").onclick = () => $("keyHelp").showModal();
+$("file").onchange = e => { openFile(e.target.files[0]); e.target.value = ""; };
+const drop = $("drop");
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); openFile(e.dataTransfer.files[0]); };
+$("keyForm").onsubmit = async e => {
+  e.preventDefault();
+  const key = $("key").value.trim();
+  if (key.length < 10) return say($("keyStatus"), "יש להדביק כאן את המפתח שהועתק מהאתר של Google.", true);
+  $("saveKey").disabled = true;
+  say($("keyStatus"), "בודק את המפתח מול Google…");
+  try {
+    await google.saveKey(key, $("keep").checked);
+    $("key").value = "";
+    state.hasKey = true;
+    say($("keyStatus"), "");
+    show();
+    if (!state.parts.length) say($("fileStatus"), "המפתח נשמר. עכשיו אפשר לבחור את השאלון.");
+  } catch (err) { say($("keyStatus"), err.message, true); }
+  $("saveKey").disabled = false;
+};
+$("deleteKey").onclick = () => {
+  if (!confirm("למחוק את המפתח מהדפדפן הזה? כדי להשתמש שוב יהיה צורך להדביק אותו מחדש.")) return;
+  google.forget("key");
+  state.hasKey = false;
+  show();
+};
+addEventListener("beforeunload", e => { if (state.parts.length) e.preventDefault(); });
+
+$("wishes").value = google.load("wishes") || "";
+$("wishes").onchange = () => google.store("wishes", $("wishes").value);
+$("privacy").textContent = PRIVACY;
+$("voice").replaceChildren(...google.VOICES.map(v => new Option(`${v.id} (${v.sex === "f" ? "אישה" : "גבר"})`, v.id)));
+show();

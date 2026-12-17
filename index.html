@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://apis.google.com https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: https://*.gstatic.com; media-src blob:; worker-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://docs.google.com https://accounts.google.com; base-uri 'none'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>הגזמתן - הקראת שאלונים</title>
+<meta name="description" content="מעלים שאלון ומקבלים הקלטה בעברית, לתלמידים שזכאים להקראה.">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>הגזמתן</h1>
+    <p>הקראת שאלונים: מעלים שאלון ומקבלים הקלטה, לתלמידים שזכאים להקראה.</p>
+  </div>
+  <svg viewBox="0 0 220 150" aria-hidden="true">
+    <path d="M110 128C88 112 56 108 26 112V52c30-4 62 0 84 16z" fill="#fff"/>
+    <path d="M110 128c22-16 54-20 84-16V52c-30-4-62 0-84 16z" fill="#fff3cf"/>
+    <path d="M110 68v60" stroke="#24305e" stroke-width="4"/>
+    <path d="M44 70c18-1 34 2 50 9M44 86c18-1 34 2 50 9" stroke="#9fb4e8" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <path d="M176 70c-18-1-34 2-50 9M176 86c-18-1-34 2-50 9" stroke="#f3b23c" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <path d="M58 58a52 46 0 0 1 104 0" fill="none" stroke="#24305e" stroke-width="9"/>
+    <rect x="46" y="50" width="22" height="36" rx="11" fill="#e8505b"/>
+    <rect x="152" y="50" width="22" height="36" rx="11" fill="#e8505b"/>
+    <path d="M30 44q-9-10 0-22M14 50q-16-17 0-36M190 44q9-10 0-22M206 50q16-17 0-36" fill="none" stroke="#24305e" stroke-width="5" stroke-linecap="round"/>
+  </svg>
+</header>
+
+<main>
+  <p id="pageError" class="card error" role="alert" hidden></p>
+
+   <div id="modeBar" class="bar" hidden>
+    <strong>המפתח האישי מחובר ✓</strong>
+    <button id="replaceKey" type="button" class="quiet">החלפת המפתח</button>
+    <button id="deleteKey" type="button" class="quiet">מחיקת המפתח</button>
+    <button id="back" type="button" class="quiet">ביטול</button>
+  </div>
+
+  <section id="usage" class="card usage" aria-label="השימוש היומי ב-Google" hidden>
+    <div class="meter" id="speechMeter"><span></span><meter min="0"></meter></div>
+    <div class="meter" id="textMeter"><span></span><meter min="0"></meter></div>
+    <p id="usageNote"></p>
+    <details>
+      <summary>איך זה נספר?</summary>
+      <p>Google מגבילה את מספר הפעולות ביום, ולא את מספר הטוקנים ביום. טוקן הוא יחידת טקסט או קול קטנה, ומספר הטוקנים מוצג לידיעה בלבד.
+        כאן נספר רק מה שנעשה בדפדפן הזה. המגבלות הן לפי דיווחי משתמשים, והדף מעדכן אותן אם Google מודיעה על מספר אחר.
+        <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener noreferrer">המכסה המדויקת שלך באתר של Google</a></p>
+    </details>
+  </section>
+
+  <section id="keySection" class="card" hidden>
+    <div class="head">
+      <h2>הכנה חד-פעמית: המפתח האישי</h2>
+      <button id="whatIsKey" type="button" class="help">מה זה בעצם מפתח אישי?</button>
+    </div>
+    <p>המפתח הוא שורה של אותיות ומספרים ש-Google נותנת בחינם. מעתיקים אותו פעם אחת, והדף זוכר אותו בדפדפן הזה.</p>
+    <ol class="steps">
+      <li>
+        <strong>פותחים את האתר של Google</strong>
+        <p>האתר נפתח בלשונית חדשה. נכנסים עם חשבון Google שלך, אותו חשבון של Gmail.</p>
+        <a class="button primary" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">פתיחת האתר של Google</a>
+      </li>
+      <li>
+        <strong>יוצרים מפתח</strong>
+        <p>אם מופיעים תנאי שימוש, קוראים ומאשרים. אם כבר מופיע מפתח ברשימה, אפשר להשתמש בו.
+          אם לא, לוחצים על <bdi class="key-label">Create API key</bdi>. אם כבר מוצע פרויקט, משאירים אותו ולוחצים <bdi class="key-label">Create key</bdi>.</p>
+        <details>
+          <summary>כתוב No Cloud Projects Available והכפתור אפור?</summary>
+          <p>צריך קודם ליצור "פרויקט", שהוא פשוט תיקייה למפתח. זה חינם.</p>
+          <ol>
+            <li>לוחצים על השדה <bdi class="key-label">No Cloud Projects Available</bdi>. אם מופיע <bdi class="key-label">Create project</bdi>, בוחרים בו, כותבים שם כלשהו באנגלית, ולוחצים <bdi class="key-label">Create key</bdi>.</li>
+            <li>אם זה לא מופיע, <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">יוצרים פרויקט כאן</a> עם אותו חשבון, ולוחצים <bdi class="key-label">Create</bdi>.</li>
+            <li>חוזרים לאתר הקודם, נכנסים ל-<bdi class="key-label">Dashboard</bdi> ואז <bdi class="key-label">Projects</bdi>, לוחצים <bdi class="key-label">Import projects</bdi> ובוחרים את הפרויקט. עכשיו אפשר ליצור מפתח.</li>
+            <li>אם מופיע <bdi class="key-label">permission denied</bdi>, ייתכן שהחשבון חסום לשירות. כדאי לנסות חשבון Gmail אחר.</li>
+          </ol>
+        </details>
+      </li>
+      <li>
+        <strong>מעתיקים אותו</strong>
+        <p>לוחצים על סמל ההעתקה (שני ריבועים) ליד המפתח, או על <bdi class="key-label">Copy</bdi>.</p>
+      </li>
+      <li>
+        <strong>חוזרים לכאן ומדביקים</strong>
+        <form id="keyForm" class="row">
+          <label for="key" class="hidden-label">המפתח האישי</label>
+          <input id="key" type="password" autocomplete="off" dir="ltr" placeholder="הדבקת המפתח">
+          <button id="saveKey" class="primary">שמירה והמשך</button>
+          <label class="check keep"><input id="keep" type="checkbox" checked> לזכור את המפתח בדפדפן הזה</label>
+        </form>
+        <p class="hint">במחשב משותף, למשל בחדר המורים, כדאי להוריד את הסימון. המפתח יימחק כשהלשונית תיסגר.</p>
+        <p id="keyStatus" role="status"></p>
+      </li>
+    </ol>
+    <details>
+      <summary>משהו לא עובד?</summary>
+      <ul>
+        <li>האתר לא נפתח או כותב שאין גישה: ייתכן שחשבון בית הספר חסום לשירות. כדאי לנסות עם חשבון Gmail פרטי.</li>
+        <li>המפתח לא מתקבל: כדאי להעתיק אותו שוב בעזרת סמל ההעתקה, ולא לסמן אותו ידנית.</li>
+        <li>האתר מציע להוסיף אמצעי תשלום (Billing): אין צורך. אפשר לדלג.</li>
+      </ul>
+    </details>
+  </section>
+
+  <section id="fileSection" class="card" hidden>
+    <h2>בחירת השאלון</h2>
+    <p id="privacy" class="notice"></p>
+    <label id="drop" class="drop">
+      <input id="file" type="file" accept=".docx,.pdf">
+      <span><strong>בחירת קובץ מהמכשיר</strong>לחיצה לבחירה, או גרירה לכאן<br>Word (docx) או PDF</span>
+    </label>
+    <button id="drive" type="button" hidden>בחירת קובץ מ-Google Drive</button>
+    <p id="fileStatus" role="status"></p>
+    <ul id="warnings" class="notice" hidden></ul>
+  </section>
+
+  <section id="voiceSection" class="card" hidden>
+    <h2>הקול</h2>
+    <div class="grid">
+      <label>קול<select id="voice"></select></label>
+      <label>השאלון פונה אל<select id="gender">
+        <option value="">כולם</option><option value="f">תלמידה</option><option value="m">תלמיד</option></select></label>
+      <label>מהירות<select id="speed">
+        <option value="0.8">איטית מאוד</option><option value="0.9">איטית</option>
+        <option value="1" selected>רגילה</option><option value="1.1">מהירה</option></select></label>
+    </div>
+  </section>
+
+  <section id="partsSection" class="card" hidden>
+    <h2>בדיקת הטקסט</h2>
+    <div id="refineBox" class="refine-box">
+      <label for="wishes"><strong>הנחיות מיוחדות לשיפור</strong> (לא חובה)</label>
+      <textarea id="wishes" rows="2" maxlength="3000" placeholder="לדוגמה: לנקד את כל השמות, לכתוב מספרים במילים, לקרוא את הקיצור מ&quot;מ כ&quot;ממלא מקום&quot;"></textarea>
+      <button id="refine" type="button" class="spark">שיפור הטקסט להקראה בעזרת AI</button>
+    </div>
+    <p id="refineStatus" role="status"></p>
+
+    <div id="review" hidden>
+      <div class="review-bar">
+        <p><strong id="reviewCount"></strong> כל השינויים מסומנים. לחיצה על שינוי מבטלת את הסימון שלו, והוא לא ייכנס.<br>
+          אפשר גם ללחוץ על כל מקום אחר בטקסט ולתקן בהקלדה. מה שהקלדת נשמר בכל מקרה.</p>
+        <div class="row">
+          <button id="accept" type="button" class="primary"></button>
+          <button id="markAll" type="button">סימון הכול</button>
+          <button id="markNone" type="button">ביטול כל הסימונים</button>
+          <button id="rejectAll" type="button" class="quiet">דחיית השינויים</button>
+        </div>
+      </div>
+      <div id="reviewText"></div>
+    </div>
+
+    <div id="editor">
+      <div id="parts"></div>
+    </div>
+  </section>
+
+</main>
+
+<footer id="dock" hidden>
+  <div id="work" class="work" hidden>
+    <span class="spinner" aria-hidden="true"></span>
+    <p><strong id="workText" role="status"></strong> <span id="workTime"></span></p>
+    <progress id="progress" max="1" aria-label="התקדמות"></progress>
+    <button id="cancel" type="button">ביטול</button>
+  </div>
+  <div id="news" class="news" hidden>
+    <p id="newsText" role="status"></p>
+    <button id="newsGo" type="button" class="primary">מעבר לשינויים</button>
+    <button id="newsClose" type="button" class="quiet">סגירה</button>
+  </div>
+  <div class="player">
+    <button id="listenAll" type="button" class="primary big">▶ האזנה לכל הטקסט</button>
+    <div id="track" class="track" hidden>
+      <input id="seek" type="range" min="0" value="0" step="1" aria-label="מיקום בהקלטה">
+      <span id="clock" dir="ltr"></span>
+    </div>
+    <button id="mp3" type="button">⬇ הורדת ההקלטה (MP3)</button>
+  </div>
+  <p id="dockNote"></p>
+</footer>
+
+<dialog id="keyHelp" aria-labelledby="keyHelpTitle">
+  <h2 id="keyHelpTitle">מה זה בעצם מפתח אישי?</h2>
+  <p>כדי שהדף יוכל לבקש מ-Google להקריא טקסט, Google צריכה לדעת מי מבקש. המפתח הוא כמו כרטיס כניסה אישי לשירות הזה.</p>
+  <dl>
+    <dt>זה עולה כסף?</dt>
+    <dd>לא. השימוש החינמי לא דורש כרטיס אשראי. אם נגמרת המכסה היומית, פשוט מחכים למחר. אם הגדרת בעבר חיוב בחשבון הזה, ייתכן תשלום.</dd>
+    <dt>המפתח נותן גישה למייל או לקבצים שלי?</dt>
+    <dd>לא. הוא מיועד לשירות הבינה המלאכותית של Google. הוא לא סיסמה לחשבון שלך.</dd>
+    <dt>איפה הוא נשמר?</dt>
+    <dd>רק בדפדפן שלך, במכשיר הזה. הוא נשלח ל-Google בלבד, ומי שהכינו את הדף לא רואים אותו. אפשר למחוק אותו כאן בכל רגע.</dd>
+    <dt>אפשר לתת אותו למישהו אחר?</dt>
+    <dd>עדיף שלא. מי שמחזיק בו משתמש במכסה שלך. כל מורה יכול או יכולה ליצור מפתח משלהם.</dd>
+    <dt>מה Google רואה?</dt>
+    <dd>את טקסט השאלון. בשימוש חינמי Google רשאית להשתמש בו לשיפור מוצריה, ובודקים אנושיים עשויים לקרוא אותו.</dd>
+  </dl>
+  <form method="dialog"><button class="primary">הבנתי</button></form>
+</dialog>
+
+<template id="partTemplate">
+  <article class="part">
+    <div class="head">
+      <input class="title" aria-label="שם החלק">
+      <label class="check"><input type="checkbox" class="include" checked> להקריא</label>
+    </div>
+    <textarea aria-label="הטקסט להקראה" spellcheck="false"></textarea>
+    <div class="row">
+      <button type="button" class="listen">האזנה</button>
+      <button type="button" class="quiet split">פיצול במקום הסמן</button>
+      <button type="button" class="quiet merge">איחוד עם הבא</button>
+      <span class="status" role="status"></span>
+    </div>
+  </article>
+</template>
+<script type="module" src="app.js"></script>
+</body>
+</html>
