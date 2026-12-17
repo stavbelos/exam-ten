@@ -1,4 +1,4 @@
-# exam-ten (הגזמתן)
+# exam-ten (מקריאון)
 
 A Hebrew web page for teachers: open a Word or PDF questionnaire, check the text, and get an MP3 reading for students entitled to have it read aloud.
 
