@@ -165,7 +165,7 @@ function busy(kind, text) {
       const seconds = (Date.now() - started) / 1000;
       $("workTime").textContent = "עברו " + clock(seconds) + (seconds > 90 ? ". עדיין עובד, שאלון ארוך או עומס אצל Google לוקחים יותר זמן." : "");
     };
-    $("workText").textContent = text;
+    $("workText").textContent = busy.text = text;
     $("progress").removeAttribute("value");
     news("");
     tick();
@@ -173,6 +173,8 @@ function busy(kind, text) {
   }
   drawDock();
 }
+
+google.live.status = text => { if (state.busy) $("workText").textContent = text || busy.text; };
 
 /* A phone that turns its screen off may cut the connection in the middle of a recording */
 let lock = null;
@@ -319,10 +321,10 @@ $("refine").onclick = async () => {
   const stop = working = new AbortController(), started = Date.now();
   const about = `${parts.length} חלקים, ${letterCount(parts.map(p => p.text))} אותיות` + ($("wishes").value.trim() ? ", עם הוראות מיוחדות" : "");
   try {
-    const { suggestions, tokens } = await google.refine(parts.map(({ id, text }) => ({ id, text })), $("wishes").value, stop.signal);
+    const { suggestions, tokens, lite } = await google.refine(parts.map(({ id, text }) => ({ id, text })), $("wishes").value, stop.signal);
     busy(null);
-    log("שיפור טקסט", { details: `${about}, ${changesOf(suggestions).length} שינויים מוצעים, ${tokens} טוקנים`, seconds: since(started) });
-    const used = ` השיפור השתמש ב-${tokens.toLocaleString("he")} טוקנים.`;
+    log("שיפור טקסט", { details: `${about}, ${changesOf(suggestions).length} שינויים מוצעים, ${tokens} טוקנים, מודל ${lite ? "קל" : "רגיל"}`, seconds: since(started) });
+    const used = ` השיפור השתמש ב-${tokens.toLocaleString("he")} טוקנים.` + (lite ? " Google הייתה עמוסה, ולכן ההצעות הגיעו ממודל קל יותר. כדאי לעבור עליהן בעיון." : "");
     if (parts.every(p => state.parts.includes(p))) {  // the same questionnaire is still open
       if (suggestions.length) {
         state.review = parts.map(p => {
