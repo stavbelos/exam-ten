@@ -8,4 +8,4 @@ export const DRIVE = {
 
 // Usage and error log: the address of the Google Apps Script web app attached to the owner's sheet
 // (https://script.google.com/macros/s/.../exec). Empty means nothing is logged.
-export const LOG = "";
+export const LOG = "https://script.google.com/macros/s/AKfycbxQ1bc8rhnvTGrr18pP4ocgS8lVJEWyQR-2N1coTRygVDIvz8uiwpjECgU53-8gnVPlcQ/exec";
