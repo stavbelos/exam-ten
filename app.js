@@ -354,7 +354,7 @@ function drawDock() {
   const ready = current(), playing = !full.paused, blocked = Boolean(state.busy) || state.review.length > 0;
   $("listenAll").textContent = playing ? "⏸ עצירה" : ready && full.currentTime > 0 && !full.ended ? "▶ המשך" : "▶ האזנה לכל הטקסט";
   $("listenAll").disabled = blocked && !playing;
-  $("mp3").disabled = blocked;
+  $("mp3").disabled = $("share").disabled = blocked;
   $("refine").disabled = Boolean(state.busy);
   $("track").hidden = !(ready || playing);
   const left = state.left ? ` נשארו היום כ-${state.left.count} הקלטות.` : "";
@@ -380,7 +380,7 @@ async function record() {
     });
     log("הקלטה", { details: `${seconds} שניות הקלטה, ${about}, ${tokens} טוקנים` + (suspect ? ", אורך חשוד" : ""), seconds: since(started) });
     if (state.recording) URL.revokeObjectURL(state.recording.url);
-    state.recording = { made, url: URL.createObjectURL(blob), name: body.name, seconds, tokens };
+    state.recording = { made, blob, url: URL.createObjectURL(blob), name: body.name, seconds, tokens };
     full.src = state.recording.url;
     $("seek").max = seconds;
     $("seek").value = 0;
@@ -418,6 +418,26 @@ $("mp3").onclick = attempt(async () => {
   if (!r) return;
   save(r.url, r.name + ".mp3");
   log("הורדת MP3", { details: `${r.seconds} שניות` });
+});
+/* Sending: the device's share menu (WhatsApp is one of its choices). WhatsApp links can carry only text, not files. */
+$("share").onclick = attempt(async () => {
+  const wasReady = Boolean(current());
+  const r = await record();
+  if (!r) return;
+  const file = new File([r.blob], r.name + ".mp3", { type: "audio/mpeg" });
+  if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
+    save(r.url, file.name);
+    log("שיתוף", { details: "הדפדפן לא תומך בשיתוף, הקובץ הורד" });
+    return news("הדפדפן הזה לא יכול לשתף קבצים ישירות, ולכן ההקלטה הורדה למחשב. בווטסאפ אפשר לצרף אותה עם סימן 📎.");
+  }
+  try {
+    await navigator.share({ files: [file], title: file.name });
+    log("שיתוף", { details: `${r.seconds} שניות` });
+  } catch (err) {
+    if (err.name === "AbortError") return;  // the teacher closed the share menu
+    if (err.name === "NotAllowedError" && !wasReady) return news("✓ ההקלטה מוכנה. לחיצה נוספת על \"שיתוף\" תפתח את תפריט השיתוף.");
+    throw new Error("השיתוף לא הצליח. אפשר להוריד את ההקלטה ולצרף אותה בווטסאפ עם סימן 📎.");
+  }
 });
 $("cancel").onclick = () => working.abort();
 
