@@ -1,9 +1,12 @@
 import { parse } from "./document.js";
 import * as drive from "./drive.js";
 import * as google from "./google.js";
+import { log, logging, since } from "./log.js";
 
 const $ = id => document.getElementById(id);
-const PRIVACY = "הקובץ נקרא בדפדפן שלך ולא נשמר באתר. טקסט השאלון נשלח ל-Google. בשימוש חינמי Google רשאית להשתמש בו לשיפור מוצריה, ובודקים אנושיים עשויים לקרוא אותו. אין להעלות מבחן חסוי או פרטים אישיים של תלמידים.";
+const PRIVACY = "הקובץ נקרא בדפדפן שלך ולא נשמר באתר. טקסט השאלון נשלח ל-Google. בשימוש חינמי Google רשאית להשתמש בו לשיפור מוצריה, ובודקים אנושיים עשויים לקרוא אותו. אין להעלות מבחן חסוי או פרטים אישיים של תלמידים."
+  + (logging ? " האתר שומר רישום של השימוש ושל התקלות, כדי לתקן אותן, בלי תוכן השאלון, בלי שם הקובץ ובלי פרטים מזהים." : "");
+const letterCount = texts => texts.join("").replace(/\s/g, "").length;
 const state = { hasKey: Boolean(google.load("key")), parts: [], nextId: 1, name: "שאלון", review: [], recording: null, busy: null };
 const player = new Audio();  // one part
 const full = new Audio();    // the whole text
@@ -63,8 +66,10 @@ function drawParts() {
       full.pause();
       button.disabled = true;
       say(status, "מכין הקראה…");
+      const started = Date.now();
       try {
-        const { blob } = await google.record([part.text], settings(), new AbortController().signal);
+        const { blob, seconds } = await google.record([part.text], settings(), new AbortController().signal);
+        log("האזנה לחלק", { details: `${seconds} שניות הקלטה, ${letterCount([part.text])} אותיות`, seconds: since(started) });
         stopPreview();
         URL.revokeObjectURL(player.src);
         player.src = URL.createObjectURL(blob);
@@ -72,7 +77,10 @@ function drawParts() {
         previewButton = button;
         button.textContent = "עצירה";
         say(status, "");
-      } catch (err) { say(status, err.message, true); }
+      } catch (err) {
+        say(status, err.message, true);
+        log("האזנה לחלק נכשלה", { error: err.message, seconds: since(started) });
+      }
       button.disabled = false;
       drawUsage();
     };
@@ -96,12 +104,14 @@ function drawParts() {
 
 const newPart = p => ({ id: state.nextId++, title: p.title, text: p.text, include: true });
 
-async function load(text, read) {
+async function load(text, read, source) {
   if (state.parts.length && !confirm("לפתוח שאלון חדש? השינויים בטקסט הנוכחי יימחקו.")) return;
   say($("fileStatus"), text);
   $("warnings").hidden = true;
   try {
     const data = await read();
+    log("קובץ נפתח", { details: `${source}, ${/\.pdf$/i.test(data.name) ? "PDF" : "Word"}, ${Math.ceil(data.bytes / 1024)} KB, `
+      + `${data.parts.length} חלקים, ${letterCount(data.parts.map(p => p.text))} אותיות` + (data.warnings.length ? `, ${data.warnings.length} אזהרות` : "") });
     state.name = data.name.replace(/\.(docx|pdf)$/i, "");
     state.parts = data.parts.map(newPart);
     say($("fileStatus"), `${data.name}: הקובץ נפתח${state.parts.length > 1 ? ` ונמצאו בו ${state.parts.length} חלקים` : ""}. כדאי לעבור על הטקסט לפני ההאזנה.`);
@@ -113,13 +123,15 @@ async function load(text, read) {
     show();
   } catch (err) {
     say($("fileStatus"), err.message, true);
+    log("קובץ לא נפתח", { details: source, error: err.message });
   }
 }
 
+const opened = async (name, buffer) => ({ name, bytes: buffer.byteLength, ...await parse(buffer) });
 const openFile = file => file && load("קורא את הקובץ…", async () => {
   if (!/\.(docx?|pdf)$/i.test(file.name)) throw new Error("אפשר לבחור קובץ Word (docx) או PDF.");
-  return { name: file.name, ...await parse(await file.arrayBuffer()) };
-});
+  return opened(file.name, await file.arrayBuffer());
+}, "מהמחשב");
 
 $("drive").hidden = !drive.enabled;
 $("drive").onclick = async () => {
@@ -127,8 +139,11 @@ $("drive").onclick = async () => {
   say($("fileStatus"), "");
   try {
     const picked = await drive.pick();
-    if (picked) await load("מביא את הקובץ מ-Drive…", async () => ({ name: picked.name, ...await parse(await picked.read()) }));
-  } catch (err) { say($("fileStatus"), err.message, true); }
+    if (picked) await load("מביא את הקובץ מ-Drive…", async () => opened(picked.name, await picked.read()), "מ-Drive");
+  } catch (err) {
+    say($("fileStatus"), err.message, true);
+    log("Drive נכשל", { error: err.message });
+  }
   $("drive").disabled = false;
 };
 
@@ -279,6 +294,7 @@ function applyReview(chosen) {
   for (const r of state.review)
     state.parts.find(p => p.id === r.id).text = r.pieces.map(p => typeof p === "string" ? p : chosen(p) ? p.new : p.old).join("").trim();
   const n = changesOf(state.review).filter(chosen).length, typed = state.review.some(r => r.edited);
+  log(n ? "שינויים אושרו" : "שינויים נדחו", { details: `${n} מתוך ${changesOf(state.review).length}` + (typed ? ", עם תיקון ידני" : "") });
   closeReview();
   drawParts();
   say($("refineStatus"), (n ? `הוכנסו ${n} שינויים.` : "שינויי ה-AI לא הוכנסו.") + (typed ? " התיקונים שהקלדת נשמרו." : ""));
@@ -300,10 +316,12 @@ $("refine").onclick = async () => {
   full.pause();
   say($("refineStatus"), "");
   busy("refine", "הבינה המלאכותית משפרת את הטקסט…");
-  const stop = working = new AbortController();
+  const stop = working = new AbortController(), started = Date.now();
+  const about = `${parts.length} חלקים, ${letterCount(parts.map(p => p.text))} אותיות` + ($("wishes").value.trim() ? ", עם הוראות מיוחדות" : "");
   try {
     const { suggestions, tokens } = await google.refine(parts.map(({ id, text }) => ({ id, text })), $("wishes").value, stop.signal);
     busy(null);
+    log("שיפור טקסט", { details: `${about}, ${changesOf(suggestions).length} שינויים מוצעים, ${tokens} טוקנים`, seconds: since(started) });
     const used = ` השיפור השתמש ב-${tokens.toLocaleString("he")} טוקנים.`;
     if (parts.every(p => state.parts.includes(p))) {  // the same questionnaire is still open
       if (suggestions.length) {
@@ -315,7 +333,11 @@ $("refine").onclick = async () => {
         news(`✓ השיפור מוכן: ${changesOf(state.review).length} שינויים מחכים לאישור שלך.` + used, false, true);
       } else news("✓ הבדיקה הסתיימה. אין הצעות לשינוי." + used);
     }
-  } catch (err) { busy(null); news(stop.signal.aborted ? "השיפור בוטל, והטקסט לא השתנה. ייתכן שהוא עדיין נספר במכסה." : "השיפור לא הצליח. " + err.message, !stop.signal.aborted); }
+  } catch (err) {
+    busy(null);
+    news(stop.signal.aborted ? "השיפור בוטל, והטקסט לא השתנה. ייתכן שהוא עדיין נספר במכסה." : "השיפור לא הצליח. " + err.message, !stop.signal.aborted);
+    log(stop.signal.aborted ? "שיפור בוטל" : "שיפור נכשל", { details: about, error: stop.signal.aborted ? "" : err.message, seconds: since(started) });
+  }
   drawUsage();
 };
 
@@ -347,12 +369,14 @@ async function record() {
   if (!body.parts.length) throw new Error("לא נבחרו חלקים להקראה.");
   stopPreview();
   busy("record", "Google מקליטה את כל הטקסט. זה עשוי להימשך כמה דקות…");
-  const stop = working = new AbortController();
+  const stop = working = new AbortController(), started = Date.now();
+  const about = `${body.parts.length} חלקים, ${letterCount(body.parts.map(p => p.text))} אותיות, קול ${body.voice}, מהירות ${body.speed}`;
   try {
     const { blob, seconds, suspect, tokens } = await google.record(body.parts.map(p => p.text), body, stop.signal, (done, n, all) => {
       $("progress").value = done;
       if (all > 1) $("workText").textContent = `Google מקליטה את הטקסט, חלק ${n} מתוך ${all}…`;
     });
+    log("הקלטה", { details: `${seconds} שניות הקלטה, ${about}, ${tokens} טוקנים` + (suspect ? ", אורך חשוד" : ""), seconds: since(started) });
     if (state.recording) URL.revokeObjectURL(state.recording.url);
     state.recording = { made, url: URL.createObjectURL(blob), name: body.name, seconds, tokens };
     full.src = state.recording.url;
@@ -361,6 +385,7 @@ async function record() {
     if (suspect) news("אורך ההקלטה לא מתאים לאורך הטקסט. ייתכן שחלק נקטע או הוקרא פעמיים. חשוב להאזין עד הסוף.", true);
     return state.recording;
   } catch (err) {
+    log(stop.signal.aborted ? "הקלטה בוטלה" : "הקלטה נכשלה", { details: about, error: stop.signal.aborted ? "" : err.message, seconds: since(started) });
     if (!stop.signal.aborted) throw err;
     news("ההקלטה בוטלה. ייתכן שהיא עדיין נספרה במכסה.");
     return null;
@@ -386,7 +411,12 @@ function save(url, name) {
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
   a.click();
 }
-$("mp3").onclick = attempt(async () => { const r = await record(); if (r) save(r.url, r.name + ".mp3"); });
+$("mp3").onclick = attempt(async () => {
+  const r = await record();
+  if (!r) return;
+  save(r.url, r.name + ".mp3");
+  log("הורדת MP3", { details: `${r.seconds} שניות` });
+});
 $("cancel").onclick = () => working.abort();
 
 full.onplay = full.onpause = full.onended = drawDock;
@@ -417,17 +447,22 @@ $("keyForm").onsubmit = async e => {
   say($("keyStatus"), "בודק את המפתח מול Google…");
   try {
     await google.saveKey(key, $("keep").checked);
+    log("מפתח נשמר", { details: $("keep").checked ? "נשמר בדפדפן" : "רק עד סגירת הדפדפן" });
     $("key").value = "";
     state.hasKey = true;
     say($("keyStatus"), "");
     show();
     if (!state.parts.length) say($("fileStatus"), "המפתח נשמר. עכשיו אפשר לבחור את השאלון.");
-  } catch (err) { say($("keyStatus"), err.message, true); }
+  } catch (err) {
+    say($("keyStatus"), err.message, true);
+    log("מפתח נדחה", { error: err.message });
+  }
   $("saveKey").disabled = false;
 };
 $("deleteKey").onclick = () => {
   if (!confirm("למחוק את המפתח מהדפדפן הזה? כדי להשתמש שוב יהיה צורך להדביק אותו מחדש.")) return;
   google.forget("key");
+  log("מפתח נמחק");
   state.hasKey = false;
   show();
 };
@@ -438,3 +473,6 @@ $("wishes").onchange = () => google.store("wishes", $("wishes").value);
 $("privacy").textContent = PRIVACY;
 $("voice").replaceChildren(...google.VOICES.map(v => new Option(`${v.id} (${v.sex === "f" ? "אישה" : "גבר"})`, v.id)));
 show();
+log("כניסה", { details: state.hasKey ? "עם מפתח שמור" : "בלי מפתח" });
+addEventListener("error", e => log("שגיאה בדף", { error: `${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno})` }));
+addEventListener("unhandledrejection", e => log("שגיאה בדף", { error: String(e.reason?.message || e.reason) }));

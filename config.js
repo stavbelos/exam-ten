@@ -5,3 +5,7 @@ export const DRIVE = {
   apiKey: "",    // API key limited to the Google Picker API and to this website
   appId: "",     // project number
 };
+
+// Usage and error log: the address of the Google Apps Script web app attached to the owner's sheet
+// (https://script.google.com/macros/s/.../exec). Empty means nothing is logged.
+export const LOG = "";
