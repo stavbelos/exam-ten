@@ -355,6 +355,7 @@ function drawDock() {
   $("listenAll").textContent = playing ? "⏸ עצירה" : ready && full.currentTime > 0 && !full.ended ? "▶ המשך" : "▶ האזנה לכל הטקסט";
   $("listenAll").disabled = blocked && !playing;
   $("mp3").disabled = $("share").disabled = blocked;
+  document.body.classList.toggle("reviewing", state.review.length > 0);
   $("refine").disabled = Boolean(state.busy);
   $("track").hidden = !(ready || playing);
   const left = state.left ? ` נשארו היום כ-${state.left.count} הקלטות.` : "";
