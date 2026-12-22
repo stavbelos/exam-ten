@@ -155,7 +155,7 @@ function busy(kind, text) {
   clearInterval(busy.timer);
   state.busy = kind;
   awake(Boolean(kind));
-  $("work").hidden = !kind;
+  $("work").hidden = $("stay").hidden = !kind;
   $("cancel").hidden = !kind;
   document.body.classList.toggle("refining", kind === "refine");
   $("editor").inert = kind === "refine";  // an edit made now would be lost when the suggestions arrive
@@ -184,6 +184,8 @@ async function awake(on) {
     if (lock && !state.busy) { lock.release(); lock = null; }
   } catch { /* not offered here */ }
 }
+// the browser lets go of the lock whenever the page leaves the screen; take it again on return
+document.addEventListener("visibilitychange", () => { if (!document.hidden && state.busy && (!lock || lock.released)) awake(true); });
 
 function news(text, isError = false, go = false) {
   $("news").hidden = !text;
@@ -321,10 +323,10 @@ $("refine").onclick = async () => {
   const stop = working = new AbortController(), started = Date.now();
   const about = `${parts.length} חלקים, ${letterCount(parts.map(p => p.text))} אותיות` + ($("wishes").value.trim() ? ", עם הוראות מיוחדות" : "");
   try {
-    const { suggestions, tokens, lite } = await google.refine(parts.map(({ id, text }) => ({ id, text })), $("wishes").value, stop.signal);
+    const { suggestions, tokens } = await google.refine(parts.map(({ id, text }) => ({ id, text })), $("wishes").value, stop.signal);
     busy(null);
-    log("שיפור טקסט", { details: `${about}, ${changesOf(suggestions).length} שינויים מוצעים, ${tokens} טוקנים, מודל ${lite ? "קל" : "רגיל"}`, seconds: since(started) });
-    const used = ` השיפור השתמש ב-${tokens.toLocaleString("he")} טוקנים.` + (lite ? " Google הייתה עמוסה, ולכן ההצעות הגיעו ממודל קל יותר. כדאי לעבור עליהן בעיון." : "");
+    log("שיפור טקסט", { details: `${about}, ${changesOf(suggestions).length} שינויים מוצעים, ${tokens} טוקנים`, seconds: since(started) });
+    const used = ` השיפור השתמש ב-${tokens.toLocaleString("he")} טוקנים.`;
     if (parts.every(p => state.parts.includes(p))) {  // the same questionnaire is still open
       if (suggestions.length) {
         state.review = parts.map(p => {
@@ -350,9 +352,11 @@ function wanted() {
 }
 const current = () => state.recording && state.recording.made === wanted() ? state.recording : null;
 
+const narrow = matchMedia("(max-width: 680px)");  // a phone: the three buttons share one row
+narrow.addEventListener("change", () => drawDock());
 function drawDock() {
   const ready = current(), playing = !full.paused, blocked = Boolean(state.busy) || state.review.length > 0;
-  $("listenAll").textContent = playing ? "⏸ עצירה" : ready && full.currentTime > 0 && !full.ended ? "▶ המשך" : "▶ האזנה לכל הטקסט";
+  $("listenAll").textContent = playing ? "⏸ עצירה" : ready && full.currentTime > 0 && !full.ended ? "▶ המשך" : narrow.matches ? "▶ האזנה" : "▶ האזנה לכל הטקסט";
   $("listenAll").disabled = blocked && !playing;
   $("mp3").disabled = $("share").disabled = blocked;
   document.body.classList.toggle("reviewing", state.review.length > 0);

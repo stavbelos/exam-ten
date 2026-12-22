@@ -129,6 +129,8 @@ meter { width: 100%; height: 18px; }
 .work { background: var(--sun); font-size: 19px; }
 .work p { flex: 1; }
 .work progress { flex: 1 0 100%; height: 12px; accent-color: var(--red); }
+.work .stay { flex: 1 1 200px; margin: 0; font-size: 15px; }
+.narrow { display: none; }
 .news { background: #c9efd9; font-size: 18px; font-weight: 600; }
 .news.bad { background: #ffe1e0; color: var(--bad); }
 .news p { flex: 1 1 300px; }
@@ -140,9 +142,15 @@ meter { width: 100%; height: 18px; }
 
 @media (max-width: 680px) {
   .usage { grid-template-columns: 1fr; }
-  .player .big { flex: 1 1 100%; }
-  .player button { padding: 8px 12px; }
-  .player button:not(.big) { flex: 1 1 140px; font-size: 15px; }
+  .player { gap: 6px; }
+  .player button, .player .big { flex: 1 1 0; min-width: 0; padding: 8px 6px; font-size: 16px; white-space: nowrap; }
+  .player .track { order: 1; flex: 1 1 100%; }  /* the time bar, when there is a recording, gets its own row */
+  .wide { display: none; }
+  .narrow { display: inline; }
+  #dock > * { padding-block: 7px; }
+  #dockNote { font-size: 13px; line-height: 1.4; }
+  .work { font-size: 16px; }
+  .work .stay { font-size: 14px; }
   .review-bar { padding: 8px 10px; font-size: 15px; line-height: 1.4; }
   .review-bar p { margin-bottom: 6px; }
   .review-bar .row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }

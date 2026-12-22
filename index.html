@@ -164,6 +164,7 @@
     <span class="spinner" aria-hidden="true"></span>
     <p><strong id="workText" role="status"></strong> <span id="workTime"></span></p>
     <progress id="progress" max="1" aria-label="התקדמות"></progress>
+    <p id="stay" class="stay" hidden>📱 חשוב להישאר בדף הזה עם מסך דלוק עד הסוף. מעבר לאפליקציה אחרת או כיבוי המסך עלולים לעצור את העבודה.</p>
     <button id="cancel" type="button">ביטול</button>
   </div>
   <div id="news" class="news" hidden>
@@ -177,8 +178,8 @@
       <input id="seek" type="range" min="0" value="0" step="1" aria-label="מיקום בהקלטה">
       <span id="clock" dir="ltr"></span>
     </div>
-    <button id="mp3" type="button">⬇ הורדת ההקלטה (MP3)</button>
-    <button id="share" type="button">📤 שיתוף (למשל בווטסאפ)</button>
+    <button id="mp3" type="button">⬇ <span class="wide">הורדת ההקלטה (MP3)</span><span class="narrow">הורדה</span></button>
+    <button id="share" type="button">📤 שיתוף<span class="wide"> (למשל בווטסאפ)</span></button>
   </div>
   <p id="dockNote"></p>
 </footer>

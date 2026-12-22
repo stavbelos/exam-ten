@@ -4,7 +4,6 @@ import { log } from "./log.js";
 
 const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
 const SPEECH = "gemini-3.8-flash-tts", TEXT = "gemini-3.8-flash";
-const LITE = "gemini-3.5-flash-lite";  // prepares the text when the usual model is busy
 const RATE = 24000;
 const MAX_SECONDS = 655;  // one answer holds at most 16,384 audio tokens, 25 per second
 const MAX_CHARS = 6000;   // letters that safely fit in one request
@@ -93,12 +92,13 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) hidde
 const KEEP_OPEN = " חשוב להשאיר את הדף פתוח על המסך עד הסוף.";
 
 /** One request, streamed so that a long answer does not time out. Calls onDelta for each piece, and onRestart
- * before trying again after an answer that broke off; returns {cut, tokens, model}.
- * When Google is busy, a text request moves to a lighter model; a recording keeps its model, so the voice stays the same. */
+ * before trying again after an answer that broke off; returns {cut, tokens}.
+ * When Google is busy it waits and tries the same model again. A lighter model was tried for the text and dropped:
+ * on a real questionnaire it missed most of the corrections. */
 async function ask(payload, signal, onDelta, onRestart = () => {}) {
   const key = load("key"), kind = payload.model === SPEECH ? "speech" : "text";
   if (!key) throw new Error("יש להזין קודם מפתח אישי.");
-  let model = payload.model, lighter = kind === "text";  // the lighter model is tried once
+  const model = payload.model;
   let busy = 0;   // waits so far because Google was busy
   let again = 1;  // tries after an answer that broke off in the middle
   for (;;) {
@@ -108,7 +108,7 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
     const hidden = () => document.hidden || hiddenAt >= started;
     const state = () => `${model}, אחרי ${Math.round((Date.now() - started) / 1000)} שניות, הגיעו `
       + (kind === "speech" ? `${Math.round(received * 3 / 4 / 2 / RATE)} שניות הקלטה` : `${received} תווים`) + (hidden() ? ", הדף היה ברקע" : ", הדף היה על המסך");
-    const counted = tokens => { if (model !== LITE) count(kind, tokens); };  // the lighter model has a daily limit of its own
+    const counted = tokens => count(kind, tokens);
     try {
       r = await fetch(`${GEMINI}/interactions`, { method: "POST", signal, body: JSON.stringify({ ...payload, model, stream: true, store: false }),
         headers: { "x-goog-api-key": key, "Content-Type": "application/json" } });
@@ -135,7 +135,7 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
       } catch (e) { if (signal.aborted) throw e; dropped = !problem; problem ||= "החיבור נסגר באמצע התשובה: " + String(e); }
       finally { counted(tokens); }
       if (!problem && !end) problem = "התשובה נגמרה בלי סיום מסודר";
-      if (!problem) return { cut: end === "incomplete", tokens, model };
+      if (!problem) return { cut: end === "incomplete", tokens };
       report(kind, `התשובה נקטעה באמצע${again ? ", מנסה שוב" : " גם בניסיון החוזר"} (${state()})`, problem);
       const advice = hidden() ? KEEP_OPEN : "";
       if (!again--) throw new Error((dropped ? "החיבור ל-Google נקטע באמצע" : "Google הפסיקה באמצע") + ", והתוצאה לא נשמרה. אפשר לנסות שוב בעוד כמה דקות." + advice);
@@ -145,14 +145,6 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
       continue;
     }
     const text = await r.text().catch(() => ""), raw = `${r.status} ${text}`;
-    if (model === LITE) {  // whatever the reason, go back to the usual model, which did accept the key
-      report(kind, `גם המודל הקל לא ענה, מחכה 20 שניות וחוזר למודל הרגיל (${state()})`, raw);
-      model = payload.model;
-      busy++;
-      live.status("Google עמוסה. מנסה שוב בעוד 20 שניות…");
-      await sleep(20000, signal);
-      continue;
-    }
     if ([401, 403].includes(r.status) || r.status === 400 && text.includes("API key")) {
       report(kind, "המפתח נדחה", raw);
       throw new Error("המפתח האישי אינו תקין או שאין לו הרשאה. אפשר להחליף אותו בתחילת הדף.");
@@ -166,18 +158,13 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
       exhausted(kind, +(text.match(/"quotaValue"\s*:\s*"?(\d+)/) || [])[1]);
       throw new Error("המכסה היומית החינמית של Google נגמרה. היא מתחדשת בסביבות 10:00 בבוקר.");
     }
-    if (r.status !== 429 && lighter) {
-      report(kind, `Google עמוסה, עובר למודל קל יותר (${state()})`, raw);
-      lighter = false;
-      model = LITE;
-      live.status("Google עמוסה. מנסה מודל אחר…");
-      continue;
-    }
-    const wait = (r.status === 429 ? [20, 45] : [20])[busy++];  // a limit per minute needs more than a minute to pass
+    // a limit per minute needs more than a minute to pass; a busy text model usually frees up within a minute
+    const wait = (r.status === 429 || kind === "text" ? [20, 45] : [20])[busy++];
     report(kind, `Google ${r.status === 429 ? "חוסמת זמנית" : "עמוסה"}${wait ? `, מחכה ${wait} שניות ומנסה שוב` : " גם בניסיון האחרון"} (${state()})`, raw);
     if (wait) live.status(`Google עמוסה. מנסה שוב בעוד ${wait} שניות…`);
     if (!wait) throw new Error(r.status === 429
       ? "Google עדיין חוסמת בקשות בגלל מגבלת השימוש החינמי. אפשר לנסות שוב בעוד כמה דקות. אם זה נמשך, כנראה שהמכסה היומית נגמרה, והיא מתחדשת בסביבות 10:00 בבוקר."
+      : kind === "text" ? "Google עמוסה כרגע. אפשר לנסות שוב בעוד כמה דקות, או להמשיך להקלטה בלי שיפור."
       : "השירות של Google אינו זמין כרגע. אפשר לנסות שוב מאוחר יותר.");
     await sleep(wait * 1000, signal);
   }
@@ -325,7 +312,7 @@ export function pieces(before, after) {
   return out;
 }
 
-/** [{id, text}] -> {suggestions: [{id, note, pieces}], tokens, lite: whether the lighter model answered} */
+/** [{id, text}] -> {suggestions: [{id, note, pieces}], tokens} */
 export async function refine(parts, wishes, signal) {
   const skill = await fetch("refine_skill.txt").then(r => { if (!r.ok) throw 0; return r.text(); })
     .catch(() => { throw new Error("הדף לא נטען במלואו. יש לבדוק את החיבור לאינטרנט ולרענן."); });
@@ -338,7 +325,7 @@ export async function refine(parts, wishes, signal) {
   });
   const answers = await Promise.all(batches.filter(b => b.size).map(async batch => {
     let text = "";
-    const { tokens, model } = await ask({
+    const { tokens } = await ask({
       model: TEXT,
       input: skill + (wishes.trim() ? `\n\nThe teacher's own instructions for this text (they come before rules 1-3):\n${wishes.trim()}` : "")
         + "\n\nThe questionnaire parts:\n" + JSON.stringify(Object.entries(batch.parts).map(([id, x]) => ({ id: +id, lines: x }))),
@@ -347,7 +334,7 @@ export async function refine(parts, wishes, signal) {
     }, signal, delta => { if (delta.type === "text") text += delta.text || ""; }, () => { text = ""; });
     try {
       const { changes, notes } = JSON.parse(text);
-      return { tokens, lite: model === LITE, changes: changes.map(c => [`${c.id}/${c.line}`, c.text.trim().replace(/\s+/g, " ")]), notes: notes.filter(n => n.note.trim()) };
+      return { tokens, changes: changes.map(c => [`${c.id}/${c.line}`, c.text.trim().replace(/\s+/g, " ")]), notes: notes.filter(n => n.note.trim()) };
     } catch { throw new Error("התקבלה מ-Google תשובה לא תקינה. אפשר לנסות שוב."); }
   }));
   const changes = new Map(answers.flatMap(a => a.changes)), notes = answers.flatMap(a => a.notes), suggestions = [];
@@ -359,5 +346,5 @@ export async function refine(parts, wishes, signal) {
     const about = notes.filter(n => n.id === id).map(n => (old[n.line] ? `${old[n.line].trim().split(/\s+/).slice(0, 6).join(" ")}… - ` : "") + n.note.trim());
     if (about.length || found.some(p => typeof p !== "string")) suggestions.push({ id, note: about.join("\n"), pieces: found });
   }
-  return { suggestions, tokens: answers.reduce((n, a) => n + a.tokens, 0), lite: answers.some(a => a.lite) };
+  return { suggestions, tokens: answers.reduce((n, a) => n + a.tokens, 0) };
 }
