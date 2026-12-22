@@ -131,6 +131,8 @@ meter { width: 100%; height: 18px; }
 .work progress { flex: 1 0 100%; height: 12px; accent-color: var(--red); }
 .work .stay { flex: 1 1 200px; margin: 0; font-size: 15px; }
 .narrow { display: none; }
+.stay .touch { display: none; }  /* a phone or tablet gets its own advice */
+@media (pointer: coarse) { .stay .touch { display: inline; } .stay .mouse { display: none; } }
 .news { background: #c9efd9; font-size: 18px; font-weight: 600; }
 .news.bad { background: #ffe1e0; color: var(--bad); }
 .news p { flex: 1 1 300px; }
