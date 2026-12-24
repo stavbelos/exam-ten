@@ -33,19 +33,19 @@ const signIn = () => token && token.until > Date.now() ? token.value : new Promi
   }).requestAccessToken({ prompt: "" });
 });
 
-const choose = access => new Promise(done => {
-  const { picker } = google, view = new picker.DocsView(picker.ViewId.DOCS).setMimeTypes([DOC, DOCX, PDF].join()).setMode(picker.DocsViewMode.LIST);
+const choose = (access, types, title) => new Promise(done => {
+  const { picker } = google, view = new picker.DocsView(picker.ViewId.DOCS).setMimeTypes(types.join()).setMode(picker.DocsViewMode.LIST);
   new picker.PickerBuilder().addView(view).setOAuthToken(access).setDeveloperKey(DRIVE.apiKey).setAppId(DRIVE.appId)
-    .setOrigin(location.origin).setLocale("iw").setTitle("בחירת שאלון")
+    .setOrigin(location.origin).setLocale("iw").setTitle(title)
     .setCallback(r => { if (r.action === picker.Action.PICKED) done(r.docs[0]); else if (r.action === picker.Action.CANCEL) done(null); })
     .build().setVisible(true);
 });
 
-/** Resolves to {name, read()} for the picked file, or null if the window was closed. */
-export async function pick() {
+/** Resolves to {name, read()} for the picked file, or null if the window was closed. A questionnaire unless told otherwise. */
+export async function pick({ types = [DOC, DOCX, PDF], title = "בחירת שאלון" } = {}) {
   await prepare();
   const access = await signIn();
-  const file = access && await choose(access);
+  const file = access && await choose(access, types, title);
   if (!file) return null;
   return { name: file.name, read: async () => {
     const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}`;

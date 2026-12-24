@@ -1,5 +1,6 @@
 // Everything that talks to Google's AI, straight from this page with the teacher's own key.
 import { bare, expandAbbreviations, hasWords, speakable } from "./hebrew.js";
+import { examTag } from "./id3.js";
 import { log } from "./log.js";
 
 const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
@@ -191,22 +192,66 @@ async function* events(body) {
 const LONG_PAUSE = "\n\n<long pause>\n\n";
 const letters = text => bare(text).length;
 
-/** The questionnaire as one request; more only when it would not fit in one answer. */
-export function wholeTexts(texts) {
-  const out = [];
+/** The questionnaire as one request; more only when it would not fit in one answer.
+ * Also where each block (a question, a passage: text between empty lines) starts: {request, at: letters before it in that request}. */
+export function plan(texts) {
+  const out = [], sizes = [], blocks = [];
   let size = 0;
-  const groups = texts.flatMap(t => t.split(/\n\s*\n/)).map(b => b.split("\n").filter(hasWords).map(speakable)).filter(g => g.length);
-  for (const group of groups) {
+  for (const raw of texts.flatMap(t => t.split(/\n\s*\n/))) {
+    const group = raw.split("\n").filter(hasWords).map(speakable);
+    if (!group.length) continue;
     const fits = size + group.reduce((n, x) => n + letters(x), 0) <= MAX_CHARS;
     group.forEach((line, i) => {
       // A new request starts between questions; inside one only if it is too long by itself.
       if (!out.length || !i && !fits || size + letters(line) > MAX_CHARS) { out.push(line); size = 0; }
       else out[out.length - 1] += (i ? "\n" : LONG_PAUSE) + line;
+      if (!i) blocks.push({ request: out.length - 1, at: size, text: raw.trim() });
       size += letters(line);
+      sizes[out.length - 1] = size;
     });
   }
-  return out;
+  return { requests: out, sizes, blocks };
 }
+export const wholeTexts = texts => plan(texts).requests;
+
+/* Where each question starts in the recording, so that a student can jump to it */
+const GAP = 1.5;  // seconds of silence between requests
+/** Silent stretches of at least half a second: [{from, to}] in samples. */
+function silences(audio) {
+  const step = RATE / 20, runs = [];
+  let peak = 0;
+  for (let i = 0; i < audio.length; i += 7) peak = Math.max(peak, Math.abs(audio[i]));
+  const quiet = Math.max(peak * .04, 200);
+  let from = -1;
+  for (let i = 0; i <= audio.length; i += step) {
+    let sum = 0;
+    const end = Math.min(i + step, audio.length);
+    for (let j = i; j < end; j++) sum += audio[j] * audio[j];
+    const still = end > i && Math.sqrt(sum / (end - i)) < quiet;
+    if (still && from < 0) from = i;
+    if ((!still || end >= audio.length) && from >= 0) { if (i - from >= RATE / 2) runs.push({ from, to: i }); from = -1; }
+  }
+  return runs;
+}
+/** Seconds into one request's audio where each of its blocks starts. The first starts at 0; the others are placed by
+ * their share of the letters, then moved to the pause the reader made before them (<long pause>). */
+export function blockStarts(audio, ats, size) {
+  const runs = silences(audio), total = audio.length / RATE, guess = ats.map(at => at / Math.max(size, 1) * total);
+  const at = run => Math.max(0, run.to / RATE - .2);  // just before the voice comes back
+  const need = ats.length - 1, longest = [...runs].sort((a, b) => (b.to - b.from) - (a.to - a.from)).slice(0, need).sort((a, b) => a.from - b.from);
+  const slack = Math.max(6, total * .15);
+  if (need && longest.length === need && longest.every((r, k) => Math.abs(at(r) - guess[k + 1]) < slack)) return [0, ...longest.map(at)];
+  let after = 0;
+  return guess.map((g, k) => {
+    if (!k) return 0;
+    const near = runs.filter(r => at(r) > after && Math.abs(at(r) - g) < 6).sort((a, b) => (b.to - b.from) - (a.to - a.from))[0];
+    return after = near ? at(near) : Math.max(g, after + .5);
+  });
+}
+const titleOf = text => {
+  const first = text.split("\n")[0].trim();
+  return first.length <= 50 ? first : first.slice(0, 50).replace(/\s+\S*$/, "") + "…";
+};
 
 const recent = new Map();  // latest recordings, in memory only: repeating one does not use the daily limit again
 
@@ -248,18 +293,23 @@ export const isOdd = (text, seconds) => {
 
 /** Texts -> {blob, seconds, suspect, tokens}. onProgress gets (part of the work done, request number, requests). */
 export async function record(texts, settings, signal, onProgress = () => {}) {
-  const requests = wholeTexts(texts), pieces = [];
+  const { requests, sizes, blocks } = plan(texts), pieces = [], starts = [];
   if (!requests.length) throw new Error("אין כאן טקסט להקראה.");
-  let suspect = false, tokens = 0;
+  let suspect = false, tokens = 0, offset = 0;
   for (const [i, text] of requests.entries()) {
     const expected = letters(text) / 12;
     const made = await speakOne(text, settings, signal, s => onProgress((i + Math.min(s / expected, .98)) / requests.length, i + 1, requests.length));
-    if (i) pieces.push(new Int16Array(1.5 * RATE));
+    if (i) { pieces.push(new Int16Array(GAP * RATE)); offset += GAP; }
     pieces.push(made.audio);
+    const mine = blocks.filter(b => b.request === i);
+    if (mine.length) starts.push(...blockStarts(made.audio, mine.map(b => b.at), sizes[i]).map(s => offset + s));
+    offset += made.audio.length / RATE;
     suspect ||= made.cut || isOdd(text, made.audio.length / RATE);
     tokens += made.tokens;
   }
-  return { blob: await toMp3(pieces, signal), seconds: Math.round(pieces.reduce((n, p) => n + p.length, 0) / RATE), suspect, tokens };
+  const questions = blocks.map((b, k) => ({ title: titleOf(b.text), text: b.text, start: Math.round(starts[k] * 10) / 10 }));
+  const tag = examTag({ title: settings.name || "מבחן", questions, seconds: Math.round(offset * 10) / 10 });
+  return { blob: new Blob([tag, await toMp3(pieces, signal)], { type: "audio/mpeg" }), seconds: Math.round(offset), suspect, tokens, questions };
 }
 
 function toMp3(pieces, signal) {
