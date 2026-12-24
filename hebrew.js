@@ -40,8 +40,19 @@ export function cleanForReading(text) {
     .replace(/\s+/g, " ").trim();
 }
 
+// ה' is the name of God (השם), except where it is a letter: an answer, a section, a grade, a day or a date.
+const GOD = re(`(?<![${HE}"'])([בלמכו]?)ה'(?![${HE}])`);
+const LABEL_BEFORE = /(?:^|[^א-ת])[ובלמהכש]{0,2}(?:סעיף|סעיפים|תת סעיף|תשובה|תשובות|תשובת|שאלה|שאלות|כיתה|כיתות|יום|ימים|אות|האות|חלק|פרק|רמה|שורה|עמודה|קבוצה|מספר|היא|הוא)\s*$|^\s*$|[א-ת]'\s*[,–-]?\s*$/;
+const LABEL_AFTER = /^\s*(?:[,–-]\s*ו?[א-ת]'|ב?(?:תשרי|חשוון|חשון|כסלו|טבת|שבט|אדר|ניסן|אייר|סיוון|סיון|תמוז|אב|אלול)(?![א-ת]))/;
+const OTHER_LETTER = /(?<![א-ת"'])[א-דו-ת]'(?![א-ת])/;  // ד' or ב' elsewhere in the line: a list of answers or sections
+const nameOfGod = text => text.replace(GOD, (all, before, at, whole) => {
+  const left = bare(whole.slice(0, at)), right = whole.slice(at + all.length);
+  return LABEL_BEFORE.test(left) || LABEL_AFTER.test(right) || OTHER_LETTER.test(left) || OTHER_LETTER.test(right) ? all : GOD_WITH[before];
+});
+const GOD_WITH = { "": "הַשֵּׁם", "ב": "בַּשֵּׁם", "ל": "לַשֵּׁם", "כ": "כַּשֵּׁם", "מ": "מֵהַשֵּׁם", "ו": "וְהַשֵּׁם" };  // בה' is read בַּשֵּׁם
+
 /** Text for the voice, with letter names written as words. */
 export function speakable(text) {
-  text = cleanForReading(text).replace(LETTER, (_, ...m) => m.slice(0, 3).filter(Boolean).map(c => LETTER_WORD[c]).join(" "));
+  text = nameOfGod(cleanForReading(text)).replace(LETTER,(_, ...m) => m.slice(0, 3).filter(Boolean).map(c => LETTER_WORD[c]).join(" "));
   return /[.?!]$/.test(text) ? text : text.replace(/[,: ]+$/, "") + ".";
 }
