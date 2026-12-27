@@ -47,7 +47,7 @@ else {
       return box;
     }));
     $("reply").showModal();
-    $("reply").addEventListener("close", () => repliesShown(list), { once: true });
+    repliesShown(list);  // now, not on closing: a teacher may leave or refresh without closing it
   };
   $("replyClose").onclick = () => $("reply").close();
   if (location.hash !== "#exam") replies().then(showReplies);
