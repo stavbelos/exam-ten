@@ -16,6 +16,7 @@ function show() {
   $("examView").hidden = name !== "exam" || testing;
   $("examScreen").hidden = !testing || name !== "exam";
   $("top").hidden = name === "exam" && testing;
+  if ($("feedback")) $("feedback").hidden = name === "exam" && testing;  // not during an exam
   $("homeLink").hidden = name === "home";
   $("pageTitle").textContent = VIEWS[name].title;
   $("pageLead").textContent = VIEWS[name].lead;

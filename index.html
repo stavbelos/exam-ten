@@ -283,6 +283,29 @@
 
 </main>
 
+<aside id="feedback" class="feedback">
+  <button id="feedbackOpen" type="button" class="feedback-open" aria-expanded="false" aria-controls="feedbackForm">💬 יש לך הערה או רעיון לשיפור? כתבו לנו</button>
+  <form id="feedbackForm" class="card feedback-form" hidden>
+    <h2>הערות ובקשות לשיפור</h2>
+    <fieldset class="feedback-kinds">
+      <legend class="hidden-label">סוג ההערה</legend>
+      <label><input type="radio" name="feedbackKind" value="רעיון לשיפור" checked> רעיון לשיפור</label>
+      <label><input type="radio" name="feedbackKind" value="משהו לא עבד"> משהו לא עבד</label>
+      <label><input type="radio" name="feedbackKind" value="הערה אחרת"> הערה אחרת</label>
+    </fieldset>
+    <label for="feedbackText"><strong>מה תרצו לספר לנו?</strong></label>
+    <textarea id="feedbackText" rows="4" maxlength="3000" required></textarea>
+    <label for="feedbackEmail">מייל, אם תרצו שנחזור אליכם (לא חובה)</label>
+    <input id="feedbackEmail" type="email" maxlength="200" autocomplete="email" dir="ltr">
+    <p class="hint">בבקשה לא לכתוב כאן שמות של תלמידים או טקסט מתוך מבחן.</p>
+    <div class="row">
+      <button id="feedbackSend" type="submit" class="primary">שליחה</button>
+      <button id="feedbackClose" type="button" class="quiet">סגירה</button>
+      <span id="feedbackStatus" class="status" role="status"></span>
+    </div>
+  </form>
+</aside>
+
 <footer id="dock" hidden>
   <div id="work" class="work" hidden>
     <span class="spinner" aria-hidden="true"></span>
@@ -362,5 +385,6 @@
 <script type="module" src="views.js"></script>
 <script type="module" src="app.js"></script>
 <script type="module" src="exam.js"></script>
+<script type="module" src="feedback.js"></script>
 </body>
 </html>

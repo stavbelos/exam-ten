@@ -105,3 +105,17 @@ body:not(.view-record) #dock { display: none; }  /* the teacher's player belongs
   .controls .big { min-width: 0; flex: 1 1 100%; }
   .question { scroll-margin-top: 260px; }
 }
+
+/* Comments and improvement requests, at the bottom of every view */
+.feedback { max-width: 900px; margin: 0 auto; padding: 0 20px 40px; }
+body.view-record #recordView { padding-bottom: 20px; }
+body.view-record .feedback { padding-bottom: 260px; }  /* room for the dock */
+.feedback-open { display: block; margin: 0 auto; background: rgb(255 255 255 / .9); border-color: transparent; border-radius: 999px;
+  padding: 9px 22px; color: var(--ink); box-shadow: 0 3px 12px rgb(36 48 94 / .14); }
+.feedback-open:hover { background: #fff; }
+.feedback-form { display: grid; gap: 6px; }
+.feedback-form input[type=email] { width: min(100%, 360px); text-align: start; }
+.feedback-kinds { border: 0; padding: 0; margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 8px; }
+.feedback-kinds label { border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
+.feedback-kinds label:has(:checked) { background: #ece6fb; border-color: #6a4bc4; font-weight: 600; }
+.feedback-kinds input { accent-color: #6a4bc4; }

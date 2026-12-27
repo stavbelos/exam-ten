@@ -32,5 +32,13 @@ export function log(event, { details = "", seconds = "", error = "", google = ""
   } catch { /* logging must never break the page */ }
 }
 
+/** A comment or improvement request the teacher chose to send. Resolves once sent; rejects if there is no connection. */
+export async function sendFeedback({ kind, text, email, page }) {
+  if (!logging) throw new Error("no log");
+  const row = { type: "feedback", visitor: visitor(), device, browser, kind, page,
+    text: String(text).replace(/AIza[\w-]{20,}/g, "[מפתח]").slice(0, 3000), email: String(email).slice(0, 200) };
+  await fetch(LOG, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(row) });
+}
+
 /** Seconds since a Date.now() value */
 export const since = start => (Date.now() - start) / 1000;
