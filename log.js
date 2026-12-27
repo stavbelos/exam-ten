@@ -59,7 +59,7 @@ export async function replies() {
     const code = localStorage.getItem(CODE) || "", last = +localStorage.getItem(CHECKED) || 0;
     if (!code && Date.now() - last < 864e5) return [];
     localStorage.setItem(CHECKED, Date.now());
-    const answer = await fetch(`${LOG}?reply=1&v=${encodeURIComponent(visitor())}&c=${code}`).then(r => r.json());
+    const answer = await fetch(`${LOG}?reply=1&v=${encodeURIComponent(visitor())}&code=${code}`).then(r => r.json());
     return Array.isArray(answer.replies) ? answer.replies.filter(r => r && r.answer) : [];
   } catch { return []; }
 }
