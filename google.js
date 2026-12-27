@@ -262,6 +262,9 @@ const titleOf = text => {
 
 const recent = new Map();  // latest recordings, in memory only: repeating one does not use the daily limit again
 
+// The voice sometimes said "long pause" aloud instead of pausing
+const TAGS_SILENT = " Tags in angle brackets, such as <long pause>, are directions: follow them silently and never say them.";
+
 async function speakOne(text, { voice, gender, speed }, signal, onSeconds) {
   const known = JSON.stringify([text, voice, gender, speed]);
   if (recent.has(known)) return { ...recent.get(known), tokens: 0 };
@@ -272,7 +275,7 @@ async function speakOne(text, { voice, gender, speed }, signal, onSeconds) {
   const { cut, tokens } = await ask({
     model: SPEECH,
     input: [{ type: "user_input", content: [{ type: "text", text,
-      annotations: [{ type: "speech_metadata", style: `Clear, calm exam reader, ${pace}.${listener}` }] }] }],
+      annotations: [{ type: "speech_metadata", style: `Clear, calm exam reader, ${pace}.${listener}${TAGS_SILENT}` }] }] }],
     response_format: { type: "audio", mime_type: "audio/l16", sample_rate: RATE },
     generation_config: { speech_config: [{ voice }] },
   }, signal, delta => {

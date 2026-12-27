@@ -51,8 +51,59 @@ const nameOfGod = text => text.replace(GOD, (all, before, at, whole) => {
 });
 const GOD_WITH = { "": "הַשֵּׁם", "ב": "בַּשֵּׁם", "ל": "לַשֵּׁם", "כ": "כַּשֵּׁם", "מ": "מֵהַשֵּׁם", "ו": "וְהַשֵּׁם" };  // בה' is read בַּשֵּׁם
 
+/* A number that names something rather than counting it is said in the feminine: שאלה 3 (שָׁלוֹשׁ), כיתה 6 (שֵׁשׁ),
+ * אוטובוס מספר 52 (חֲמִשִּׁים וּשְׁתַּיִם), and the numbers in an exercise such as 5 + 3 (חָמֵשׁ וְעוֹד שָׁלוֹשׁ).
+ * A number that counts (5 תפוחים, האוטובוס ה-52) is left to the voice, which chooses by the noun. */
+const UNITS = ["אֶפֶס", "אַחַת", "שְׁתַּיִם", "שָׁלוֹשׁ", "אַרְבַּע", "חָמֵשׁ", "שֵׁשׁ", "שֶׁבַע", "שְׁמוֹנֶה", "תֵּשַׁע"];
+const TEENS = ["עֶשֶׂר", "אַחַת עֶשְׂרֵה", "שְׁתֵּים עֶשְׂרֵה", "שְׁלוֹשׁ עֶשְׂרֵה", "אַרְבַּע עֶשְׂרֵה", "חֲמֵשׁ עֶשְׂרֵה", "שֵׁשׁ עֶשְׂרֵה",
+  "שְׁבַע עֶשְׂרֵה", "שְׁמוֹנֶה עֶשְׂרֵה", "תְּשַׁע עֶשְׂרֵה"];
+const TENS = ["", "", "עֶשְׂרִים", "שְׁלוֹשִׁים", "אַרְבָּעִים", "חֲמִשִּׁים", "שִׁשִּׁים", "שִׁבְעִים", "שְׁמוֹנִים", "תִּשְׁעִים"];
+const HUNDREDS = ["", "מֵאָה", "מָאתַיִים", "שְׁלוֹשׁ מֵאוֹת", "אַרְבַּע מֵאוֹת", "חֲמֵשׁ מֵאוֹת", "שֵׁשׁ מֵאוֹת", "שְׁבַע מֵאוֹת", "שְׁמוֹנֶה מֵאוֹת", "תְּשַׁע מֵאוֹת"];
+const THOUSANDS = ["", "אֶלֶף", "אַלְפַּיִים", "שְׁלוֹשֶׁת אֲלָפִים", "אַרְבַּעַת אֲלָפִים", "חֲמֵשֶׁת אֲלָפִים", "שֵׁשֶׁת אֲלָפִים",
+  "שִׁבְעַת אֲלָפִים", "שְׁמוֹנַת אֲלָפִים", "תִּשְׁעַת אֲלָפִים"];
+const and = word => {  // וּשְׁתַּיִם, וּמֵאָה, וַחֲמֵשׁ, וְאַחַת
+  const marks = word.match(/^.[\u05B0-\u05C2]*/)[0];
+  return (/^[בומפ]/.test(word) || marks.includes("\u05B0") ? "וּ" : marks.includes("\u05B2") ? "וַ" : "וְ") + word;
+};
+
+/** 0-9999 in the feminine; larger numbers stay as digits */
+export function feminine(digits) {
+  const n = +digits;
+  if (!/^\d+$/.test(digits) || n > 9999) return digits;
+  if (n < 10) return UNITS[n];
+  const parts = [THOUSANDS[Math.floor(n / 1000)], HUNDREDS[Math.floor(n / 100) % 10]].filter(Boolean), rest = n % 100;
+  let tail = rest < 10 ? (rest ? UNITS[rest] : "") : rest < 20 ? TEENS[rest - 10] : TENS[Math.floor(rest / 10)] + (rest % 10 ? " " + and(UNITS[rest % 10]) : "");
+  if (!tail) tail = parts.pop();
+  if (parts.length && !/ ו[ְּ]/.test(tail)) tail = and(tail);  // the last part takes ו: מֵאָה וְעֶשְׂרִים, אֶלֶף וּמֵאָה
+  return [...parts, tail].join(" ");
+}
+/* 2.5 or 3.1.2: each piece in turn, with נקודה between; 0.05 keeps its zeros */
+const dotted = number => number.split(".").map((piece, i) => i && /^0/.test(piece)
+  ? [...piece.match(/^0+/)[0]].map(() => UNITS[0]).concat(+piece ? [feminine(String(+piece))] : []).join(" ")
+  : feminine(piece)).join(" נְקוּדָה ");
+
+const NAMING = "מספר|שאלה|שאלות|סעיף|סעיפים|תת סעיף|תרגיל|תרגילים|משימה|משימות|כיתה|כיתות|עמוד|עמודים|פרק|פרקים|חלק|חלקים|"
+  + "שורה|שורות|טור|טורים|שלב|שלבים|טבלה|תמונה|איור|גרף|שרטוט|נספח|קטע|קטעים|מקור|אוטובוס|קו|חדר|דירה|רציף|שער|תחנה";
+const NUM = String.raw`\d+(?:\.\d+)*`;
+// a naming word, then a number or a list of them: שאלה 3, שאלות 1-5, סעיפים 2, 3 ו-4
+const NAMED = re(`(?<![${HE}])([ובלמהכש]{0,2}(?:${NAMING}))(\\s+)(${NUM}(?:\\s*(?:[-–]|,|ו-?|או|עד)\\s*${NUM})*)(?![\\d${HE}])`);
+// an exercise: numbers joined by + − × ÷ : =, with at least one of + × ÷ =
+const OPS = { "+": "וְעוֹד", "-": "פָּחוֹת", "−": "פָּחוֹת", "–": "פָּחוֹת", "×": "כָּפוּל", "*": "כָּפוּל", "÷": "חֲלָקִי", ":": "חֲלָקִי", "=": "שָׁוֶה" };
+const TERM = String.raw`\(*${NUM}\)*`;
+const EXERCISE = re(String.raw`(?<![\d.,/:])${TERM}(?:\s*[-−–+×*÷:=]\s*${TERM})+(?:\s*=)?(?![\d/])`);
+
+export function namingNumbers(text) {
+  return text
+    .replace(EXERCISE, all => !/[+×*÷=]/.test(all) ? all : all
+      .replace(/\s*([-−–+×*÷:=])\s*/g, (_, op) => ` ${OPS[op]} `)
+      .replace(re(NUM), dotted).replace(/\s+/g, " ").trim())
+    .replace(NAMED, (_, word, space, list) => word + space + list
+      .replace(/(^|\s)ו-?(?=\d)/g, "$1ו").replace(/\s*[-–]\s*/g, " עַד ").replace(/\s*,\s*/g, ", ")
+      .replace(re(`(ו?)(${NUM})`), (_, also, n) => also ? and(dotted(n)) : dotted(n)));
+}
+
 /** Text for the voice, with letter names written as words. */
 export function speakable(text) {
-  text = nameOfGod(cleanForReading(text)).replace(LETTER,(_, ...m) => m.slice(0, 3).filter(Boolean).map(c => LETTER_WORD[c]).join(" "));
+  text = nameOfGod(cleanForReading(namingNumbers(expandAbbreviations(text)))).replace(LETTER,(_, ...m) => m.slice(0, 3).filter(Boolean).map(c => LETTER_WORD[c]).join(" "));
   return /[.?!]$/.test(text) ? text : text.replace(/[,: ]+$/, "") + ".";
 }
