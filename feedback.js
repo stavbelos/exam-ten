@@ -25,7 +25,7 @@ else {
     status.classList.remove("error");
     status.textContent = "שולח…";
     try {
-      await sendFeedback({ kind: form.elements.feedbackKind.value, text, email: $("feedbackEmail").value.trim(), page });
+      await sendFeedback({ kind: form.elements.feedbackKind.value, text, page });
       $("feedbackText").value = "";
       status.textContent = "תודה! ההערה נשלחה.";
     } catch {
