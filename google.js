@@ -322,6 +322,50 @@ export async function record(texts, settings, signal, onProgress = () => {}) {
   return { blob: new Blob([tag, await toMp3(pieces, signal)], { type: "audio/mpeg" }), seconds: Math.round(offset), suspect, tokens, questions };
 }
 
+/* One file for each question, for players that cannot jump inside a long file */
+// A heading: "שאלה 3", "סעיף ב'", "טקסט מס' 1". A letter needs its geresh, so that "חלק מהתלמידים" is no heading.
+const HEADING = /^\s*(שאלה|תרגיל|משימה|סעיף|פרק|חלק|קטע|טקסט|מקור|תמונה|נספח)\s+(?:מס(?:פר|['׳])\s*)?(\d+|[א-ת]{1,2}['׳])(?=[\s.:)\-–]|$)/;
+const safeName = text => text.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").replace(/[.\s]+$/, "").trim().slice(0, 40);
+/** The recording's blocks grouped into files: [{name, title, text, from, to}].
+ * Each heading opens a file; blocks without one ("א. הסבירו") stay with the heading before them. A heading alone
+ * ("משימה 1:") goes with what comes after it. When every file is "שאלה N", the files are named "שאלה 01" and on;
+ * otherwise by order and heading: "03 סעיף ב'". With no headings at all, each block is a file. */
+export function questionFiles(questions, seconds) {
+  const headed = questions.some(q => HEADING.test(q.title)), groups = [];
+  let alone = false;  // the last group is only a heading
+  for (const q of questions) {
+    const found = q.title.match(HEADING);
+    const only = Boolean(found) && q.text.slice(found[0].length).replace(/[^\p{L}\p{N}]/gu, "").length < 3;
+    if (groups.length && (alone || headed && !found)) { groups.at(-1).text += "\n\n" + q.text; alone &&= only; continue; }
+    groups.push({ word: found?.[1], label: found ? found[0].trim().replace(/׳/g, "'") : "", n: found && /^\d+$/.test(found[2]) ? +found[2] : 0,
+      title: q.title, text: q.text, from: q.start });
+    alone = only;
+  }
+  if (alone && groups.length > 1) { const last = groups.pop(); groups.at(-1).text += "\n\n" + last.text; }
+  groups.forEach((g, k) => g.to = groups[k + 1]?.from ?? seconds);
+  const width = String(groups.length).length > 2 ? 3 : 2, pad = n => String(n).padStart(width, "0");
+  const asked = groups.filter((g, k) => k || g.label), numbers = asked.map(g => g.n);
+  const byNumber = asked.length > 0 && asked.every(g => g.n && g.word === asked[0].word && /שאלה|תרגיל/.test(g.word))
+    && new Set(numbers).size === numbers.length;  // "שאלה 1" twice (two chapters): by order instead
+  return groups.map((g, k) => ({ ...g, name: (byNumber ? (g.label ? `${g.word} ${pad(g.n)}` : `${pad(0)} פתיחה`)
+    : `${pad(k + 1)} ${safeName(g.label || g.title) || "חלק"}`) + ".mp3" }));
+}
+/** The MP3 cut into one MP3 per question: [{name, blob}]. Done here, from the file: Google is not asked again. */
+export async function splitRecording(blob, { questions, seconds, title }, signal) {
+  const files = questionFiles(questions, seconds);
+  const decoded = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await blob.arrayBuffer());
+  const pcm = decoded.getChannelData(0), out = [];
+  for (const f of files) {
+    signal.throwIfAborted();
+    const part = pcm.subarray(Math.round(f.from * RATE), Math.min(pcm.length, Math.round(f.to * RATE)));
+    const piece = Int16Array.from(part, x => Math.max(-32768, Math.min(32767, Math.round(x * 32767))));
+    const label = f.name.replace(/\.mp3$/, ""), length = Math.round(piece.length / RATE * 10) / 10;
+    const tag = examTag({ title: `${title} - ${label}`, seconds: length, questions: [{ title: f.title, text: f.text, start: 0 }] });
+    out.push({ name: f.name, blob: new Blob([tag, await toMp3([piece], signal)], { type: "audio/mpeg" }) });
+  }
+  return out;
+}
+
 function toMp3(pieces, signal) {
   return new Promise((done, stop) => {
     const worker = new Worker("mp3-worker.js");

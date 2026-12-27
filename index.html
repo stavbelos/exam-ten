@@ -11,6 +11,57 @@
 <link rel="stylesheet" href="exam.css">
 </head>
 <body>
+<button id="a11yOpen" type="button" class="a11y-open" aria-haspopup="dialog" data-a11y-open><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4" r="2.2"/><path d="M5 8.5l7 1.5 7-1.5M12 10v5l-3.5 6.5M12 15l3.5 6.5"/></svg>נגישות</button>
+<dialog id="a11yMenu" class="a11y-menu" aria-labelledby="a11yTitle">
+  <h2 id="a11yTitle">התאמות נגישות</h2>
+  <p class="hint">ההגדרות נשמרות בדפדפן הזה.</p>
+  <h3 id="a11ySizeTitle">גודל הטקסט</h3>
+  <div class="a11y-sizes" role="group" aria-labelledby="a11ySizeTitle">
+    <button type="button" data-size="1" aria-pressed="true">רגיל</button>
+    <button type="button" data-size="1.25" aria-pressed="false">גדול</button>
+    <button type="button" data-size="1.5" aria-pressed="false">גדול מאוד</button>
+    <button type="button" data-size="2" aria-pressed="false">ענק</button>
+  </div>
+  <p id="a11yLimited" class="hint" role="status" hidden>במסך קטן כזה הדף מוגדל רק עד גבול מסוים, כדי שהכפתורים יישארו שלמים. אפשר להגדיל עוד בתנועת צביטה בשתי אצבעות.</p>
+  <h3>תצוגה</h3>
+  <div class="a11y-flags">
+    <button type="button" data-flag="contrast" aria-pressed="false">◐ ניגודיות גבוהה</button>
+    <button type="button" data-flag="links" aria-pressed="false">🔗 הדגשת קישורים וכפתורים</button>
+    <button type="button" data-flag="still" aria-pressed="false">⏸ עצירת אנימציות</button>
+  </div>
+  <div class="row a11y-end">
+    <button id="a11yClose" type="button" class="primary">סגירה</button>
+    <button id="a11yReset" type="button">איפוס ההגדרות</button>
+    <button id="a11yStatementOpen" type="button" class="quiet">הצהרת נגישות</button>
+  </div>
+</dialog>
+<dialog id="a11yStatement" class="a11y-statement" aria-labelledby="a11yStatementTitle">
+  <h2 id="a11yStatementTitle">הצהרת נגישות</h2>
+  <p>מקריאון הוא כלי חינמי שנועד בעצמו להנגיש מבחנים לתלמידים שזכאים להקראה. חשוב לנו שגם האתר יהיה נגיש לכל מי שמשתמש בו.</p>
+  <h3>רמת הנגישות</h3>
+  <p>האתר נבנה לפי ההנחיות של תקן ישראלי 5568, המבוסס על הנחיות WCAG 2.0 ברמה AA, ונבדק בכלי הבדיקה axe ובדיקה ידנית.</p>
+  <h3>מה יש באתר</h3>
+  <ul>
+    <li>אפשר לעבוד עם המקלדת בלבד. באזור הבחינה: רווח להשמעה ועצירה, חצים לקפיצה של 10 שניות.</li>
+    <li>מבנה כותרות, תוויות לשדות והודעות מצב שקוראי מסך מקריאים.</li>
+    <li>תפריט נגישות: הגדלת טקסט עד פי 2, ניגודיות גבוהה, הדגשת קישורים ועצירת אנימציות.</li>
+    <li>האתר מתאים לטלפון ולמחשב, ומכבד את הגדרת "הפחתת תנועה" של המכשיר.</li>
+    <li>באזור הבחינה הטקסט של כל שאלה מוצג גם על המסך, ואפשר לענות בכתב או בקול.</li>
+  </ul>
+  <h3>מגבלות ידועות</h3>
+  <ul>
+    <li>הנגישות של קובץ השאלון שמעלים (Word או PDF) תלויה בקובץ עצמו.</li>
+    <li>חלונות של Google, כמו בחירת קובץ מ-Google Drive, אינם בשליטת האתר.</li>
+    <li>ההקלטות נוצרות בבינה מלאכותית, ולכן חשוב שהמורה תאזין להן לפני המבחן.</li>
+  </ul>
+  <h3>נתקלתם בבעיית נגישות?</h3>
+  <p>נשמח לדעת ולתקן. אפשר לכתוב לנו בטופס ההערות שבתחתית העמוד, ולבחור "זקוקים להנגשה נוספת?".</p>
+  <p class="hint">ההצהרה עודכנה בדצמבר 2026.</p>
+  <div class="row">
+    <button id="a11yStatementClose" type="button" class="primary">סגירה</button>
+    <button id="a11yToFeedback" type="button">לטופס ההערות</button>
+  </div>
+</dialog>
 <header id="top">
   <div class="brand">
     <a href="#" class="logo" aria-label="מקריאון, לדף הבית"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="38" fill="#ffd45e" stroke="#fff" stroke-width="3"/><path d="M20 46v-6a20 20 0 0 1 40 0v6" fill="none" stroke="#6a4bc4" stroke-width="6" stroke-linecap="round"/><rect x="15" y="40" width="13" height="20" rx="6.5" fill="#6a4bc4"/><rect x="52" y="40" width="13" height="20" rx="6.5" fill="#6a4bc4"/><path d="M35 48q5-5 10 0M33 54q7-7 14 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg></a>
@@ -20,6 +71,7 @@
     </div>
   </div>
   <a id="homeLink" href="#" class="button home-link" hidden>→ לדף הבית</a>
+  <button type="button" class="a11y-inline" aria-haspopup="dialog" data-a11y-open><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4" r="2.2"/><path d="M5 8.5l7 1.5 7-1.5M12 10v5l-3.5 6.5M12 15l3.5 6.5"/></svg>נגישות</button>
   <svg class="art" viewBox="0 0 220 150" aria-hidden="true">
     <path d="M110 128C88 112 56 108 26 112V52c30-4 62 0 84 16z" fill="#fff"/>
     <path d="M110 128c22-16 54-20 84-16V52c-30-4-62 0-84 16z" fill="#fff3cf"/>
@@ -110,8 +162,9 @@
 <div id="examScreen" hidden>
   <div id="examPlayer" class="player-bar" role="region" aria-label="נגן המבחן">
     <div class="player-top">
-      <strong id="examTitle"></strong>
+      <h1 id="examTitle" class="exam-title"></h1>
       <span id="nowAt" class="now-at" aria-live="polite"></span>
+      <button type="button" class="a11y-inline" aria-haspopup="dialog" data-a11y-open><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4" r="2.2"/><path d="M5 8.5l7 1.5 7-1.5M12 10v5l-3.5 6.5M12 15l3.5 6.5"/></svg>נגישות</button>
     </div>
     <div class="controls">
       <button id="prevQ" type="button" title="שאלה קודמת">⏮ שאלה קודמת</button>
@@ -296,11 +349,13 @@
       <label><input type="radio" name="feedbackKind" value="רעיון לשיפור" checked> רעיון לשיפור</label>
       <label><input type="radio" name="feedbackKind" value="משהו לא עבד"> משהו לא עבד</label>
       <label><input type="radio" name="feedbackKind" value="הערה אחרת"> הערה אחרת</label>
+      <label><input type="radio" name="feedbackKind" value="בקשת הנגשה" id="feedbackAccess"> זקוקים להנגשה נוספת?</label>
     </fieldset>
     <label for="feedbackText"><strong>מה תרצו לספר לנו?</strong></label>
     <textarea id="feedbackText" rows="4" maxlength="3000" required></textarea>
-    <label for="feedbackEmail">מייל, אם תרצו שנחזור אליכם (לא חובה)</label>
+    <label for="feedbackEmail"><strong>רוצים שנחזור אליכם? השאירו מייל</strong> (לא חובה)</label>
     <input id="feedbackEmail" type="email" maxlength="200" autocomplete="email" dir="ltr">
+    <p class="hint">גם בלי מייל, תשובה שלנו תופיע כאן באתר בכניסה הבאה מהדפדפן הזה.</p>
     <p class="hint">בבקשה לא לכתוב כאן שמות של תלמידים או טקסט מתוך מבחן.</p>
     <div class="row">
       <button id="feedbackSend" type="submit" class="primary">שליחה</button>
@@ -309,6 +364,12 @@
     </div>
   </form>
 </aside>
+
+<dialog id="reply" class="reply" aria-labelledby="replyTitle">
+  <h2 id="replyTitle">💬 תשובה להערה ששלחת</h2>
+  <div id="replyList"></div>
+  <button id="replyClose" type="button" class="primary">תודה, סגירה</button>
+</dialog>
 
 <footer id="dock" hidden>
   <div id="work" class="work" hidden>
@@ -333,6 +394,7 @@
     <button id="share" type="button">📤 שיתוף<span class="wide"> (למשל בווטסאפ)</span></button>
   </div>
   <p id="dockNote"></p>
+  <button id="byQuestion" type="button" class="quiet by-question">⬇ הורדה כקובץ נפרד לכל שאלה (ZIP)</button>
 </footer>
 
 <dialog id="keyHelp" aria-labelledby="keyHelpTitle">
@@ -386,6 +448,7 @@
     </div>
   </section>
 </template>
+<script type="module" src="a11y.js"></script>
 <script type="module" src="views.js"></script>
 <script type="module" src="app.js"></script>
 <script type="module" src="exam.js"></script>

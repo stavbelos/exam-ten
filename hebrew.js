@@ -92,8 +92,16 @@ const OPS = { "+": "וְעוֹד", "-": "פָּחוֹת", "−": "פָּחוֹת
 const TERM = String.raw`\(*${NUM}\)*`;
 const EXERCISE = re(String.raw`(?<![\d.,/:])${TERM}(?:\s*[-−–+×*÷:=]\s*${TERM})+(?:\s*=)?(?![\d/])`);
 
+/* Points: נקודה אחת, שתי נקודות, שלוש נקודות (נקודה is feminine) */
+const POINTS = re(String.raw`(?<![\d.])(\d+)\s+נקוד(?:ות|ה)(?![${HE}])`);
+const points = (_, n) => +n === 1 ? "נְקוּדָה אַחַת" : +n === 2 ? "שְׁתֵּי נְקוּדוֹת" : feminine(n) + " נְקוּדוֹת";
+/* A sentence numbered in parentheses is named: (1)–(4) is אַחַת עַד אַרְבַּע */
+const BRACKETED = re(String.raw`\((\d+)\)(?:\s*[-–]\s*\((\d+)\))?`);
+
 export function namingNumbers(text) {
   return text
+    .replace(POINTS, points)
+    .replace(BRACKETED, (_, a, b) => `(${feminine(a)}${b ? " עַד " + feminine(b) : ""})`)
     .replace(EXERCISE, all => !/[+×*÷=]/.test(all) ? all : all
       .replace(/\s*([-−–+×*÷:=])\s*/g, (_, op) => ` ${OPS[op]} `)
       .replace(re(NUM), dotted).replace(/\s+/g, " ").trim())
@@ -102,8 +110,15 @@ export function namingNumbers(text) {
       .replace(re(`(ו?)(${NUM})`), (_, also, n) => also ? and(dotted(n)) : dotted(n)));
 }
 
+/* A line to write on (____ or ......): the voice would make something up for it, once "שָׁם".
+ * At the end of a sentence it is left out; inside one it is said as "מקום ריק", so the student knows where to fill in. */
+const BLANK = String.raw`(?:_{3,}|\.{4,}|…{2,}|(?:[._…]\s){3,}[._…])`;
+const BLANK_AT_END = re(String.raw`\s*${BLANK}[\s._…]*(?=\(|[?!.:,;]?\s*$)`);
+const BLANK_INSIDE = re(String.raw`\s*${BLANK}[\s._…]*`);
+export const blanks = text => text.replace(BLANK_AT_END, " ").replace(BLANK_INSIDE, ", מָקוֹם רֵיק, ");
+
 /** Text for the voice, with letter names written as words. */
 export function speakable(text) {
-  text = nameOfGod(cleanForReading(namingNumbers(expandAbbreviations(text)))).replace(LETTER,(_, ...m) => m.slice(0, 3).filter(Boolean).map(c => LETTER_WORD[c]).join(" "));
+  text = nameOfGod(cleanForReading(namingNumbers(blanks(expandAbbreviations(text))))).replace(LETTER,(_, ...m) => m.slice(0, 3).filter(Boolean).map(c => LETTER_WORD[c]).join(" "));
   return /[.?!]$/.test(text) ? text : text.replace(/[,: ]+$/, "") + ".";
 }

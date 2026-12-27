@@ -1,5 +1,5 @@
 // Comments and improvement requests at the bottom of the page, sent to the "הערות" tab of the log sheet.
-import { logging, sendFeedback } from "./log.js";
+import { logging, replies, repliesShown, sendFeedback } from "./log.js";
 
 const $ = id => document.getElementById(id);
 const form = $("feedbackForm"), open = $("feedbackOpen"), status = $("feedbackStatus");
@@ -35,4 +35,20 @@ else {
       $("feedbackSend").disabled = false;
     }
   };
+
+  /* An answer from the site owner to a comment sent from this browser. Not in the exam area: a student may be there. */
+  const showReplies = list => {
+    if (!list.length || location.hash === "#exam") return;
+    $("replyList").replaceChildren(...list.map(r => {
+      const box = document.createElement("div");
+      box.className = "reply-item";
+      if (r.asked) box.append(Object.assign(document.createElement("blockquote"), { textContent: r.asked }));
+      box.append(Object.assign(document.createElement("p"), { textContent: r.answer }));
+      return box;
+    }));
+    $("reply").showModal();
+    $("reply").addEventListener("close", () => repliesShown(list), { once: true });
+  };
+  $("replyClose").onclick = () => $("reply").close();
+  if (location.hash !== "#exam") replies().then(showReplies);
 }

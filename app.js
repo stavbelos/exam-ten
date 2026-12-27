@@ -2,6 +2,8 @@ import { parse } from "./document.js";
 import * as drive from "./drive.js";
 import * as google from "./google.js";
 import { log, logging, since } from "./log.js";
+import { zipSync } from "./lib/fflate.js";
+import { narrowQuery } from "./a11y.js";
 
 const $ = id => document.getElementById(id);
 const PRIVACY = "הקובץ נקרא בדפדפן שלך ולא נשמר באתר. טקסט השאלון נשלח ל-Google. בשימוש חינמי Google רשאית להשתמש בו לשיפור מוצריה, ובודקים אנושיים עשויים לקרוא אותו. אין להעלות מבחן חסוי או פרטים אישיים של תלמידים."
@@ -376,13 +378,15 @@ function wanted() {
 }
 const current = () => state.recording && state.recording.made === wanted() ? state.recording : null;
 
-const narrow = matchMedia("(max-width: 680px)");  // a phone: the three buttons share one row
-narrow.addEventListener("change", () => drawDock());
+let narrow = narrowQuery();  // a phone, or big text: the three buttons share one row
+const watchNarrow = () => narrow.addEventListener("change", () => drawDock());
+watchNarrow();
+addEventListener("textsize", () => { narrow = narrowQuery(); watchNarrow(); if (state.parts.length) drawDock(); });
 function drawDock() {
   const ready = current(), playing = !full.paused, blocked = Boolean(state.busy) || state.review.length > 0;
   $("listenAll").textContent = playing ? "⏸ עצירה" : ready && full.currentTime > 0 && !full.ended ? "▶ המשך" : narrow.matches ? "▶ האזנה" : "▶ האזנה לכל הטקסט";
   $("listenAll").disabled = blocked && !playing;
-  $("mp3").disabled = $("share").disabled = blocked;
+  $("mp3").disabled = $("share").disabled = $("byQuestion").disabled = blocked;
   document.body.classList.toggle("reviewing", state.review.length > 0);
   $("refine").disabled = Boolean(state.busy);
   drawMissed();
@@ -404,13 +408,13 @@ async function record() {
   const stop = working = new AbortController(), started = Date.now();
   const about = `${body.parts.length} חלקים, ${letterCount(body.parts.map(p => p.text))} אותיות, קול ${body.voice}, מהירות ${body.speed}`;
   try {
-    const { blob, seconds, suspect, tokens } = await google.record(body.parts.map(p => p.text), body, stop.signal, (done, n, all) => {
+    const { blob, seconds, suspect, tokens, questions } = await google.record(body.parts.map(p => p.text), body, stop.signal, (done, n, all) => {
       $("progress").value = done;
       if (all > 1) $("workText").textContent = `Google מקליטה את הטקסט, חלק ${n} מתוך ${all}…`;
     });
     log("הקלטה", { details: `${seconds} שניות הקלטה, ${about}, ${tokens} טוקנים` + (suspect ? ", אורך חשוד" : ""), seconds: since(started) });
     if (state.recording) URL.revokeObjectURL(state.recording.url);
-    state.recording = { made, blob, url: URL.createObjectURL(blob), name: body.name, seconds, tokens };
+    state.recording = { made, blob, url: URL.createObjectURL(blob), name: body.name, seconds, tokens, questions };
     full.src = state.recording.url;
     $("seek").max = seconds;
     $("seek").value = 0;
@@ -448,6 +452,29 @@ $("mp3").onclick = attempt(async () => {
   if (!r) return;
   save(r.url, r.name + ".mp3");
   log("הורדת MP3", { details: `${r.seconds} שניות` });
+});
+/* One short MP3 for each question, together in one ZIP. Cut from the same recording: no more of the quota. */
+$("byQuestion").onclick = attempt(async () => {
+  const r = await record();
+  if (!r) return;
+  const title = r.name || "הקלטה";
+  if (google.questionFiles(r.questions, r.seconds).length < 2) return news("בטקסט הזה לא נמצאו כמה שאלות נפרדות. כדי לקבל קובץ לכל שאלה, צריך שורה ריקה בין שאלה לשאלה.", true);
+  busy("split", "מכין קובץ נפרד לכל שאלה…");
+  const stop = working = new AbortController();
+  try {
+    const files = await google.splitRecording(r.blob, { questions: r.questions, seconds: r.seconds, title }, stop.signal);
+    const folder = title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "הקלטה";
+    const zip = zipSync(Object.fromEntries(await Promise.all(files.map(async f => [`${folder}/${f.name}`, new Uint8Array(await f.blob.arrayBuffer())]))), { level: 0 });
+    const url = URL.createObjectURL(new Blob([zip], { type: "application/zip" }));
+    save(url, `${folder} - קובץ לכל שאלה.zip`);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    log("הורדת קובץ לכל שאלה", { details: `${files.length} קבצים, ${r.seconds} שניות` });
+    news(`✓ הורד קובץ ZIP עם ${files.length} קבצים, אחד לכל שאלה. לפני שמעבירים לתלמיד, כדאי לפתוח אותו ולהאזין לתחילת כמה קבצים.`);
+  } catch (err) {
+    if (stop.signal.aborted) return;
+    log("קובץ לכל שאלה נכשל", { error: err.message });
+    throw new Error("לא הצלחנו לחלק את ההקלטה לקבצים. אפשר לנסות שוב, זה לא משתמש במכסה.");
+  } finally { busy(null); }
 });
 /* Sending: the device's share menu (WhatsApp is one of its choices). WhatsApp links can carry only text, not files. */
 $("share").onclick = attempt(async () => {

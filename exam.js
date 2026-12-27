@@ -240,7 +240,7 @@ let seeking = false;
 $("examSeek").oninput = () => { seeking = true; };
 $("examSeek").onchange = () => { audio.currentTime = +$("examSeek").value; seeking = false; };
 document.addEventListener("keydown", e => {
-  if ($("examScreen").hidden || e.target.matches("textarea, input, select, button") || e.ctrlKey || e.altKey || e.metaKey) return;
+  if ($("examScreen").hidden || e.target.matches("textarea, input, select, button") || document.querySelector("dialog[open]") || e.ctrlKey || e.altKey || e.metaKey) return;
   const act = { " ": () => $("play").click(), ArrowRight: () => $("fwd10").click(), ArrowLeft: () => $("back10").click() }[e.key];
   if (act) { e.preventDefault(); act(); }
 });
