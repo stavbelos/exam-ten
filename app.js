@@ -7,7 +7,8 @@ const $ = id => document.getElementById(id);
 const PRIVACY = "הקובץ נקרא בדפדפן שלך ולא נשמר באתר. טקסט השאלון נשלח ל-Google. בשימוש חינמי Google רשאית להשתמש בו לשיפור מוצריה, ובודקים אנושיים עשויים לקרוא אותו. אין להעלות מבחן חסוי או פרטים אישיים של תלמידים."
   + (logging ? " האתר שומר רישום של השימוש ושל התקלות, כדי לתקן אותן, בלי תוכן השאלון, בלי שם הקובץ ובלי פרטים מזהים." : "");
 const letterCount = texts => texts.join("").replace(/\s/g, "").length;
-const state = { hasKey: Boolean(google.load("key")), parts: [], nextId: 1, name: "שאלון", review: [], recording: null, busy: null };
+const state = { hasKey: Boolean(google.load("key")), parts: [], nextId: 1, name: "שאלון", review: [], recording: null, busy: null,
+  missed: { ids: [], why: "" } };  // parts the last improvement did not reach, because Google was busy
 const player = new Audio();  // one part
 const full = new Audio();    // the whole text
 let previewButton = null;
@@ -311,39 +312,62 @@ $("accept").onclick = () => {
 };
 $("rejectAll").onclick = () => applyReview(() => false);
 
+/* Parts the last improvement did not reach: named, with a button that tries only them */
+function stillMissed() { return state.parts.filter(p => state.missed.ids.includes(p.id) && p.include && p.text.trim()); }
+function drawMissed() {
+  const left = stillMissed();
+  $("missed").hidden = !left.length || state.review.length > 0;
+  if (!left.length) return;
+  const names = left.map(p => `"${p.title}"`).join(", ");
+  $("missedText").textContent = (left.length === 1 ? `החלק ${names} עדיין לא שופר. ` : `החלקים ${names} עדיין לא שופרו. `) + state.missed.why;
+  $("refineMissed").disabled = Boolean(state.busy);
+}
+
 let working = null;
-$("refine").onclick = async () => {
-  const parts = state.parts.filter(p => p.include && p.text.trim());
+async function improve(parts) {
   if (!parts.length || state.busy) return;
   if (state.review.length) return news("יש קודם לאשר או לדחות את השינויים הקיימים.", true, true);
   stopPreview();
   full.pause();
   say($("refineStatus"), "");
-  busy("refine", "הבינה המלאכותית משפרת את הטקסט…");
+  const doing = "הבינה המלאכותית משפרת את הטקסט…";
+  busy("refine", doing);
   const stop = working = new AbortController(), started = Date.now();
-  const about = `${parts.length} חלקים, ${letterCount(parts.map(p => p.text))} אותיות` + ($("wishes").value.trim() ? ", עם הוראות מיוחדות" : "");
+  const about = `${parts.length} חלקים, ${letterCount(parts.map(p => p.text))} אותיות` + ($("wishes").value.trim() ? ", עם הוראות מיוחדות" : "")
+    + (parts.length < state.parts.filter(p => p.include && p.text.trim()).length ? ", ניסיון חוזר לחלקים שלא שופרו" : "");
+  const step = (i, n) => { if (n > 1) google.live.status(busy.text = `${doing} (שלב ${i} מתוך ${n})`); };
   try {
-    const { suggestions, tokens } = await google.refine(parts.map(({ id, text }) => ({ id, text })), $("wishes").value, stop.signal);
+    const { suggestions, tokens, missed, error } = await google.refine(parts.map(({ id, text }) => ({ id, text })), $("wishes").value, stop.signal, step);
     busy(null);
-    log("שיפור טקסט", { details: `${about}, ${changesOf(suggestions).length} שינויים מוצעים, ${tokens} טוקנים`, seconds: since(started) });
+    log("שיפור טקסט", { details: `${about}, ${changesOf(suggestions).length} שינויים מוצעים, ${tokens} טוקנים`
+      + (missed.length ? `, ${missed.length} חלקים לא שופרו` : ""), error: error ? error.message : "", seconds: since(started) });
     const used = ` השיפור השתמש ב-${tokens.toLocaleString("he")} טוקנים.`;
     if (parts.every(p => state.parts.includes(p))) {  // the same questionnaire is still open
+      state.missed = { ids: missed, why: error ? error.message : "" };
+      const rest = missed.length ? ` ${missed.length === 1 ? "חלק אחד לא שופר" : `${missed.length} חלקים לא שופרו`}${error?.passing ? " בגלל עומס אצל Google" : ""}. אחרי האישור אפשר לנסות שוב רק ${missed.length === 1 ? "אותו" : "אותם"}.` : "";
       if (suggestions.length) {
         state.review = parts.map(p => {
           const found = suggestions.find(x => x.id === p.id);
           return { id: p.id, note: found ? found.note : "", pieces: spaced(found ? found.pieces : [p.text]) };
         });
         drawReview();
-        news(`✓ השיפור מוכן: ${changesOf(state.review).length} שינויים מחכים לאישור שלך.` + used, false, true);
+        news(`✓ השיפור מוכן: ${changesOf(state.review).length} שינויים מחכים לאישור שלך.` + rest + used, false, true);
+      } else if (missed.length) {
+        news("הבדיקה הסתיימה רק בחלק מהשאלון, ושם אין הצעות לשינוי." + rest.replace(" אחרי האישור", "") + used, true);
       } else news("✓ הבדיקה הסתיימה. אין הצעות לשינוי." + used);
+      drawMissed();
     }
   } catch (err) {
     busy(null);
+    if (!stop.signal.aborted && state.missed.ids.length) state.missed.why = err.message;  // the reason shown beside the retry button
+    drawMissed();
     news(stop.signal.aborted ? "השיפור בוטל, והטקסט לא השתנה. ייתכן שהוא עדיין נספר במכסה." : "השיפור לא הצליח. " + err.message, !stop.signal.aborted);
     log(stop.signal.aborted ? "שיפור בוטל" : "שיפור נכשל", { details: about, error: stop.signal.aborted ? "" : err.message, seconds: since(started) });
   }
   drawUsage();
-};
+}
+$("refine").onclick = () => improve(state.parts.filter(p => p.include && p.text.trim()));
+$("refineMissed").onclick = () => improve(stillMissed());
 
 /* The whole text: one recording, used both for listening and for downloading */
 function wanted() {
@@ -361,6 +385,7 @@ function drawDock() {
   $("mp3").disabled = $("share").disabled = blocked;
   document.body.classList.toggle("reviewing", state.review.length > 0);
   $("refine").disabled = Boolean(state.busy);
+  drawMissed();
   $("track").hidden = !(ready || playing);
   const left = state.left ? ` נשארו היום כ-${state.left.count} הקלטות.` : "";
   $("dockNote").textContent = state.busy ? "" : state.review.length ? "כדי להאזין יש קודם לאשר או לדחות את השינויים."

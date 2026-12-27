@@ -91,6 +91,10 @@ export const live = { status: () => {} };
 let hiddenAt = 0;
 document.addEventListener("visibilitychange", () => { if (document.hidden) hiddenAt = Date.now(); });
 const KEEP_OPEN = " חשוב להשאיר את הדף פתוח על המסך עד הסוף.";
+/* A failure that may pass by itself (Google busy, a cut connection); trying the same request later makes sense */
+const passing = text => Object.assign(new Error(text), { passing: true });
+/* Waits before each new try when Google is busy. The text is the heart of the site, so it is given about five minutes */
+const WAITS = { text: [20, 40, 60, 90, 90], speechLimit: [20, 45], speech: [20] };
 
 /** One request, streamed so that a long answer does not time out. Calls onDelta for each piece, and onRestart
  * before trying again after an answer that broke off; returns {cut, tokens}.
@@ -118,7 +122,7 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
       if (!navigator.onLine) { report(kind, `אין חיבור לאינטרנט (${state()})`, String(e)); throw new Error(OFFLINE); }
       counted(0);  // it may have counted against the daily limit, so it is not repeated
       report(kind, `החיבור נקטע לפני שהתחילה תשובה (${state()})`, String(e));
-      throw new Error("החיבור ל-Google נקטע. אפשר לנסות שוב." + (hidden() ? KEEP_OPEN : ""));
+      throw passing("החיבור ל-Google נקטע. אפשר לנסות שוב." + (hidden() ? KEEP_OPEN : ""));
     }
     if (r.ok) {
       live.status("");
@@ -139,7 +143,7 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
       if (!problem) return { cut: end === "incomplete", tokens };
       report(kind, `התשובה נקטעה באמצע${again ? ", מנסה שוב" : " גם בניסיון החוזר"} (${state()})`, problem);
       const advice = hidden() ? KEEP_OPEN : "";
-      if (!again--) throw new Error((dropped ? "החיבור ל-Google נקטע באמצע" : "Google הפסיקה באמצע") + ", והתוצאה לא נשמרה. אפשר לנסות שוב בעוד כמה דקות." + advice);
+      if (!again--) throw passing((dropped ? "החיבור ל-Google נקטע באמצע" : "Google הפסיקה באמצע") + ", והתוצאה לא נשמרה. אפשר לנסות שוב בעוד כמה דקות." + advice);
       onRestart();
       live.status((dropped ? "החיבור נקטע באמצע. מנסה שוב מההתחלה…" : "Google הפסיקה באמצע. מנסה שוב מההתחלה…") + advice);
       await sleep(5000, signal);
@@ -159,15 +163,18 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
       exhausted(kind, +(text.match(/"quotaValue"\s*:\s*"?(\d+)/) || [])[1]);
       throw new Error("המכסה היומית החינמית של Google נגמרה. היא מתחדשת בסביבות 10:00 בבוקר.");
     }
-    // a limit per minute needs more than a minute to pass; a busy text model usually frees up within a minute
-    const wait = (r.status === 429 || kind === "text" ? [20, 45] : [20])[busy++];
+    // a limit per minute needs more than a minute to pass; a busy model often needs a few minutes
+    const waits = kind === "text" ? WAITS.text : r.status === 429 ? WAITS.speechLimit : WAITS.speech, wait = waits[busy++];
     report(kind, `Google ${r.status === 429 ? "חוסמת זמנית" : "עמוסה"}${wait ? `, מחכה ${wait} שניות ומנסה שוב` : " גם בניסיון האחרון"} (${state()})`, raw);
-    if (wait) live.status(`Google עמוסה. מנסה שוב בעוד ${wait} שניות…`);
-    if (!wait) throw new Error(r.status === 429
+    if (!wait) throw passing(r.status === 429
       ? "Google עדיין חוסמת בקשות בגלל מגבלת השימוש החינמי. אפשר לנסות שוב בעוד כמה דקות. אם זה נמשך, כנראה שהמכסה היומית נגמרה, והיא מתחדשת בסביבות 10:00 בבוקר."
-      : kind === "text" ? "Google עמוסה כרגע. אפשר לנסות שוב בעוד כמה דקות, או להמשיך להקלטה בלי שיפור."
+      : kind === "text" ? "Google עמוסה כרגע, גם אחרי כמה דקות של ניסיונות. אפשר לנסות שוב מאוחר יותר, או להמשיך להקלטה בלי שיפור."
       : "השירות של Google אינו זמין כרגע. אפשר לנסות שוב מאוחר יותר.");
-    await sleep(wait * 1000, signal);
+    for (let left = wait; left > 0; left--) {
+      live.status(`Google עמוסה. מנסה שוב בעוד ${left} שניות (ניסיון ${busy + 1} מתוך ${waits.length + 1})…`);
+      await sleep(1000, signal);
+    }
+    live.status("");
   }
 }
 
@@ -362,8 +369,11 @@ export function pieces(before, after) {
   return out;
 }
 
-/** [{id, text}] -> {suggestions: [{id, note, pieces}], tokens} */
-export async function refine(parts, wishes, signal) {
+/** [{id, text}] -> {suggestions: [{id, note, pieces}], tokens, missed: [ids], error}
+ * A long questionnaire goes in several requests, one after the other: several at once to a busy Google are turned
+ * away together. What came back is kept even when a later request fails; the parts it did not reach are in missed,
+ * with the reason in error. Only when nothing came back does it throw. onStep(i, n) tells which request is on. */
+export async function refine(parts, wishes, signal, onStep = () => {}) {
   const skill = await fetch("refine_skill.txt").then(r => { if (!r.ok) throw 0; return r.text(); })
     .catch(() => { throw new Error("הדף לא נטען במלואו. יש לבדוק את החיבור לאינטרנט ולרענן."); });
   const lines = new Map(parts.map(p => [p.id, p.text.split("\n")])), batches = [{ size: 0, parts: {} }];
@@ -373,7 +383,23 @@ export async function refine(parts, wishes, signal) {
     (batches.at(-1).parts[id] ||= {})[n] = line;
     batches.at(-1).size += letters(line);
   });
-  const answers = await Promise.all(batches.filter(b => b.size).map(async batch => {
+  const asked = batches.filter(b => b.size), answers = [], missed = new Set();
+  let error = null;
+  for (const [i, batch] of asked.entries()) {
+    if (error && !error.passing) {  // the key, the daily limit: the rest would fail the same way
+      Object.keys(batch.parts).forEach(id => missed.add(+id));
+      continue;
+    }
+    onStep(i + 1, asked.length);
+    try { answers.push(await improve(batch)); }
+    catch (e) {
+      if (signal.aborted) throw e;
+      if (!error || !e.passing) error = e;
+      Object.keys(batch.parts).forEach(id => missed.add(+id));
+    }
+  }
+  if (!answers.length) throw error;
+  async function improve(batch) {
     let text = "";
     const { tokens } = await ask({
       model: TEXT,
@@ -385,8 +411,8 @@ export async function refine(parts, wishes, signal) {
     try {
       const { changes, notes } = JSON.parse(text);
       return { tokens, changes: changes.map(c => [`${c.id}/${c.line}`, c.text.trim().replace(/\s+/g, " ")]), notes: notes.filter(n => n.note.trim()) };
-    } catch { throw new Error("התקבלה מ-Google תשובה לא תקינה. אפשר לנסות שוב."); }
-  }));
+    } catch { throw passing("התקבלה מ-Google תשובה לא תקינה. אפשר לנסות שוב."); }
+  }
   const changes = new Map(answers.flatMap(a => a.changes)), notes = answers.flatMap(a => a.notes), suggestions = [];
   for (const [id, old] of lines) {
     const found = old.flatMap((line, n) => {
@@ -396,5 +422,5 @@ export async function refine(parts, wishes, signal) {
     const about = notes.filter(n => n.id === id).map(n => (old[n.line] ? `${old[n.line].trim().split(/\s+/).slice(0, 6).join(" ")}… - ` : "") + n.note.trim());
     if (about.length || found.some(p => typeof p !== "string")) suggestions.push({ id, note: about.join("\n"), pieces: found });
   }
-  return { suggestions, tokens: answers.reduce((n, a) => n + a.tokens, 0) };
+  return { suggestions, tokens: answers.reduce((n, a) => n + a.tokens, 0), missed: [...missed], error: missed.size ? error : null };
 }

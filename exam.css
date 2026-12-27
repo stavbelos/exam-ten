@@ -119,3 +119,6 @@ body.view-record .feedback { padding-bottom: 260px; }  /* room for the dock */
 .feedback-kinds label { border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
 .feedback-kinds label:has(:checked) { background: #ece6fb; border-color: #6a4bc4; font-weight: 600; }
 .feedback-kinds input { accent-color: #6a4bc4; }
+
+/* Parts an improvement did not reach */
+.missed { display: grid; gap: 8px; justify-items: start; }
