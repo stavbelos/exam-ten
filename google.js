@@ -306,9 +306,22 @@ export async function record(texts, settings, signal, onProgress = () => {}) {
   const { requests, sizes, blocks } = plan(texts), pieces = [], starts = [];
   if (!requests.length) throw new Error("אין כאן טקסט להקראה.");
   let suspect = false, tokens = 0, offset = 0;
+  // Cancelled after some requests: what is done is kept, so the teacher can still download it.
+  const finish = async (done, encodeSignal) => {
+    const kept = blocks.filter(b => b.request < done);
+    const questions = kept.map((b, k) => ({ title: titleOf(b.text), text: b.text, start: Math.round(starts[k] * 10) / 10 }));
+    const tag = examTag({ title: settings.name || "מבחן", questions, seconds: Math.round(offset * 10) / 10 });
+    return { blob: new Blob([tag, await toMp3(pieces, encodeSignal)], { type: "audio/mpeg" }), seconds: Math.round(offset), suspect, tokens, questions };
+  };
   for (const [i, text] of requests.entries()) {
     const expected = letters(text) / 12;
-    const made = await speakOne(text, settings, signal, s => onProgress((i + Math.min(s / expected, .98)) / requests.length, i + 1, requests.length));
+    let made;
+    try {
+      made = await speakOne(text, settings, signal, s => onProgress((i + Math.min(s / expected, .98)) / requests.length, i + 1, requests.length));
+    } catch (err) {
+      if (signal.aborted && i) err.partial = { done: i, all: requests.length, make: () => finish(i, new AbortController().signal) };
+      throw err;
+    }
     if (i) { pieces.push(new Int16Array(GAP * RATE)); offset += GAP; }
     pieces.push(made.audio);
     const mine = blocks.filter(b => b.request === i);
@@ -317,9 +330,7 @@ export async function record(texts, settings, signal, onProgress = () => {}) {
     suspect ||= made.cut || isOdd(text, made.audio.length / RATE);
     tokens += made.tokens;
   }
-  const questions = blocks.map((b, k) => ({ title: titleOf(b.text), text: b.text, start: Math.round(starts[k] * 10) / 10 }));
-  const tag = examTag({ title: settings.name || "מבחן", questions, seconds: Math.round(offset * 10) / 10 });
-  return { blob: new Blob([tag, await toMp3(pieces, signal)], { type: "audio/mpeg" }), seconds: Math.round(offset), suspect, tokens, questions };
+  return finish(requests.length, signal);
 }
 
 /* One file for each question, for players that cannot jump inside a long file */

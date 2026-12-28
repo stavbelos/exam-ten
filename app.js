@@ -113,9 +113,9 @@ async function load(text, read, source) {
   $("warnings").hidden = true;
   try {
     const data = await read();
-    log("קובץ נפתח", { details: `${source}, ${/\.pdf$/i.test(data.name) ? "PDF" : "Word"}, ${Math.ceil(data.bytes / 1024)} KB, `
+    log("קובץ נפתח", { details: `${source}, ${/\.pdf$/i.test(data.name) ? "PDF" : data.legacy ? "Word ישן (doc)" : "Word"}, ${Math.ceil(data.bytes / 1024)} KB, `
       + `${data.parts.length} חלקים, ${letterCount(data.parts.map(p => p.text))} אותיות` + (data.warnings.length ? `, ${data.warnings.length} אזהרות` : "") });
-    state.name = data.name.replace(/\.(docx|pdf)$/i, "");
+    state.name = data.name.replace(/\.(docx?|pdf)$/i, "");
     state.parts = data.parts.map(newPart);
     say($("fileStatus"), `${data.name}: הקובץ נפתח${state.parts.length > 1 ? ` ונמצאו בו ${state.parts.length} חלקים` : ""}. כדאי לעבור על הטקסט לפני ההאזנה.`);
     $("warnings").replaceChildren(...data.warnings.map(w => Object.assign(document.createElement("li"), { textContent: w })));
@@ -189,8 +189,13 @@ async function askTables(tables) {
 
 const opened = async (name, buffer) => ({ name, bytes: buffer.byteLength, ...await parse(buffer) });
 const openFile = file => file && load("קורא את הקובץ…", async () => {
-  if (!/\.(docx?|pdf)$/i.test(file.name)) throw new Error("אפשר לבחור קובץ Word (docx) או PDF.");
-  return opened(file.name, await file.arrayBuffer());
+  if (!/\.(docx?|pdf)$/i.test(file.name)) throw new Error("אפשר לבחור קובץ Word או PDF.");
+  let buffer;
+  try { buffer = await file.arrayBuffer(); }
+  catch {  // the browser's own message is in English: the file changed, moved or is still syncing after it was picked
+    throw new Error("הדפדפן לא הצליח לקרוא את הקובץ. זה קורה כשהקובץ השתנה או הועבר אחרי שנבחר, או כשהוא בתיקיית OneDrive ועדיין לא ירד למחשב. כדאי לסגור אותו ב-Word ולבחור אותו שוב.");
+  }
+  return opened(file.name, buffer);
 }, "מהמחשב");
 
 $("drive").hidden = !drive.enabled;
@@ -269,11 +274,13 @@ async function awake(on) {
 // the browser lets go of the lock whenever the page leaves the screen; take it again on return
 document.addEventListener("visibilitychange", () => { if (!document.hidden && state.busy && (!lock || lock.released)) awake(true); });
 
-function news(text, isError = false, go = false) {
+function news(text, isError = false, go = false, saving = null) {
   $("news").hidden = !text;
   $("news").classList.toggle("bad", isError);
   $("newsText").textContent = text;
   $("newsGo").hidden = !go;
+  $("newsSave").hidden = !saving;
+  $("newsSave").onclick = saving;
 }
 $("newsClose").onclick = () => news("");
 $("newsGo").onclick = () => { news(""); $("partsSection").scrollIntoView(); };
@@ -502,9 +509,23 @@ async function record() {
   } catch (err) {
     log(stop.signal.aborted ? "הקלטה בוטלה" : "הקלטה נכשלה", { details: about, error: stop.signal.aborted ? "" : err.message, seconds: since(started) });
     if (!stop.signal.aborted) throw err;
-    news("ההקלטה בוטלה. ייתכן שהיא עדיין נספרה במכסה.");
+    if (err.partial) await offerPartial(err.partial, body.name);
+    else news("ההקלטה בוטלה. ייתכן שהיא עדיין נספרה במכסה.");
     return null;
   } finally { busy(null); drawUsage(); }
+}
+
+/* Cancelled after some parts were recorded: those parts can still be downloaded, as one MP3. */
+async function offerPartial(partial, name) {
+  let made;
+  try { made = await partial.make(); }
+  catch { return news("ההקלטה בוטלה. ייתכן שהיא עדיין נספרה במכסה."); }
+  const url = URL.createObjectURL(made.blob);
+  news(`ההקלטה בוטלה אחרי ${partial.done} מתוך ${partial.all} חלקים. אפשר להוריד את מה שכבר הוקלט (${clock(made.seconds)} דקות). `
+    + "אם מתחילים את ההקלטה שוב בלי לשנות את הטקסט וההגדרות, עד 3 מהחלקים שכבר הוקלטו לא יוקלטו שוב ולא ייספרו במכסה.", false, false, () => {
+    save(url, `${name || "הקלטה"} - ${partial.done} מתוך ${partial.all} חלקים.mp3`);
+    log("הורדת הקלטה חלקית", { details: `${partial.done} מתוך ${partial.all} חלקים, ${made.seconds} שניות` });
+  });
 }
 
 const attempt = action => async () => {

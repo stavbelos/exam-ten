@@ -1,5 +1,6 @@
 // Reads a Word or PDF questionnaire inside the browser. Same rules as server/questionnaire.py and server/pdf_text.py.
 import { unzipSync, strFromU8 } from "./lib/fflate.js";
+import { readDoc } from "./legacy.js";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const MC = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -128,6 +129,15 @@ export function typedMarker(text) {
   return [null, text];
 }
 
+/** The marker Word shows before a numbered paragraph. counts: what each list reached so far, at each level. */
+function listMarker(counts, id, level, [format, start]) {
+  const count = counts[id] ||= [];
+  const n = count[level] = (count[level] ?? start - 1) + 1;
+  count.length = level + 1;  // deeper levels start again
+  return format === "bullet" || format === "none" ? ["bullet", null]
+    : format.startsWith("hebrew") || format.includes("Letter") ? ["letter", LETTERS[(n - 1) % LETTERS.length]] : ["number", n];
+}
+
 function readDocx(data) {
   let files;
   try {
@@ -167,12 +177,7 @@ function readDocx(data) {
     const id = num && attr(child(num, "numId"), "val");
     if (id && id !== "0") {
       const level = +(attr(child(num, "ilvl"), "val") || 0);
-      const [format, start] = formats[id]?.[level] || ["decimal", 1];
-      const count = counts[id] ||= [];
-      const n = count[level] = (count[level] ?? start - 1) + 1;
-      count.length = level + 1;  // deeper levels start again
-      marker = format === "bullet" || format === "none" ? ["bullet", null]
-        : format.startsWith("hebrew") || format.includes("Letter") ? ["letter", LETTERS[(n - 1) % LETTERS.length]] : ["number", n];
+      marker = listMarker(counts, id, level, formats[id]?.[level] || ["decimal", 1]);
     } else [marker, text] = typedMarker(text);
     out.push({ text, marker, gap });
     gap = false;
@@ -328,8 +333,20 @@ export function split(list) {
 export async function parse(buffer) {
   const data = new Uint8Array(buffer);
   if (data.length > 40 * 2 ** 20) throw bad("הקובץ גדול מדי (עד 40MB).");
-  if ([0xd0, 0xcf, 0x11, 0xe0].every((b, i) => data[i] === b))
-    throw bad('זה קובץ Word ישן (doc) או קובץ שמוגן בסיסמה. יש לפתוח אותו ב-Word, לבחור "שמירה בשם", לשמור בתור docx ללא סיסמה ולנסות שוב.');
+  if ([0xd0, 0xcf, 0x11, 0xe0].every((b, i) => data[i] === b)) {  // an old Word file (.doc), or a docx locked with a password
+    const [paragraphs, images] = readDoc(data);
+    const counts = {}, list = paragraphs.map(({ text, gap, list }) => {
+      if (list) return { text, marker: listMarker(counts, list[0], list[1], list[2]), gap };
+      const [marker, rest] = typedMarker(text);
+      return { text: rest, marker, gap };
+    });
+    const numbered = paragraphs.some(p => p.list);
+    if (!list.length) throw bad("לא נמצא טקסט בקובץ. ייתכן שהשאלון הוא תמונה סרוקה.");
+    const warnings = [numbered ? "זה קובץ Word ישן (doc). טבלאות מופיעות בו תא אחרי תא, וכדאי לבדוק שמספור השאלות והסעיפים נכון."
+      : "זה קובץ Word ישן (doc). טבלאות מופיעות בו תא אחרי תא. כדאי לעבור על הטקסט."];
+    if (images) warnings.push(`נמצאו בקובץ תמונות או ציורים (${images}). הם לא יוקראו. אם הם נחוצים לשאלות, כדאי להוסיף להם תיאור.`);
+    return { parts: split(list), warnings, tables: [], legacy: true };
+  }
   const isPdf = String.fromCharCode(...data.subarray(0, 1024)).includes("%PDF-");
   const [list, warnings, tables = []] = isPdf ? await readPdf(data) : readDocx(data);
   return { parts: split(list), warnings, tables };
