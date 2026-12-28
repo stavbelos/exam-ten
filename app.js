@@ -137,19 +137,25 @@ function askTable(table, k, all) {
   const box = $("tableAsk"), rows = table.rows;
   $("tableAskTitle").textContent = all > 1 ? `נמצאה טבלה בשאלון (${k + 1} מתוך ${all})` : "נמצאה טבלה בשאלון";
   $("tableAskWhich").textContent = `${rows.length} שורות ו-${Math.max(...rows.map(r => r.length))} עמודות. כך היא מתחילה:`;
-  const preview = document.createElement("table");
-  for (const [i, r] of rows.slice(0, 3).entries()) {
-    const tr = preview.insertRow();
-    for (const v of r) tr.append(Object.assign(document.createElement(i ? "td" : "th"), { textContent: short(v, 40) }));
-  }
-  $("tablePreview").replaceChildren(preview);
-  for (const b of box.querySelectorAll("[data-order]")) {
-    const example = b.querySelector(".example");
-    const lines = tableText(rows, b.dataset.order).split("\n");
-    if (example) example.textContent = "לדוגמה: " + short(b.dataset.order === "asis" ? lines.slice(0, 5).join(", ") + "…" : lines[0]);
-  }
+  const header = $("tableHeader");
+  header.checked = table.header;
+  const draw = () => {  // the preview and the examples follow the headings box
+    const preview = document.createElement("table");
+    for (const [i, r] of rows.slice(0, 3).entries()) {
+      const tr = preview.insertRow();
+      for (const v of r) tr.append(Object.assign(document.createElement(i || !header.checked ? "td" : "th"), { textContent: short(v, 40) }));
+    }
+    $("tablePreview").replaceChildren(preview);
+    for (const b of box.querySelectorAll("[data-order]")) {
+      const example = b.querySelector(".example");
+      const lines = tableText(rows, b.dataset.order, header.checked).split("\n");
+      if (example) example.textContent = "לדוגמה: " + short(b.dataset.order === "asis" ? lines.slice(0, 5).join(", ") + "…" : lines[0]);
+    }
+  };
+  header.onchange = draw;
+  draw();
   return new Promise(done => {
-    const pick = order => { box.close(); done(order); };
+    const pick = order => { box.close(); table.header = header.checked; done(order); };
     for (const b of box.querySelectorAll("[data-order]")) b.onclick = () => pick(b.dataset.order);
     box.oncancel = e => { e.preventDefault(); pick("asis"); };  // Esc: leave the table as it is
     box.showModal();
@@ -163,7 +169,7 @@ async function askTables(tables) {
     if (order === "other") { other.push(table); continue; }
     if (order === "asis") continue;
     const part = state.parts.find(p => p.text.includes(table.text));
-    if (part) part.text = part.text.replace(table.text, () => tableText(table.rows, order));
+    if (part) part.text = part.text.replace(table.text, () => tableText(table.rows, order, table.header));
   }
   log("טבלה בשאלון", { details: `${tables.length} טבלאות: ${chosen.map(o => ({ rows: "לפי שורות", columns: "לפי עמודות", asis: "כמו שהיא", other: "משהו אחר" })[o]).join(", ")}` });
   drawParts();

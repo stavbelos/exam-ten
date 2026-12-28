@@ -57,22 +57,42 @@ function* blocks(node, tables = false) {
 
 /* Tables: a real one (2 rows and 2 columns at least, mostly filled) goes in as one block, its cells one to a line,
  * row after row. The teacher then picks how it is read (tableText). A table used only for layout is read as before. */
+/** {rows, header}: the cells' text without rows or columns that are empty throughout (room for answers),
+ * and whether the first row looks like headings: marked as a header row, all bold, or words over a body of numbers. */
 function gridOf(tbl) {
-  return childrenOf(tbl, "tr").map(tr => childrenOf(tr, "tc").map(tc => tidy([...blocks(tc)].map(textOf).filter(Boolean).join(" "))));
+  const trs = childrenOf(tbl, "tr");
+  let rows = trs.map(tr => childrenOf(tr, "tc").map(tc => tidy([...blocks(tc)].map(textOf).filter(Boolean).join(" "))));
+  const width = Math.max(0, ...rows.map(r => r.length));
+  rows = rows.map(r => [...r, ...Array(width - r.length).fill("")]);
+  const keepRow = rows.map(r => r.some(Boolean)), keepCol = [...Array(width).keys()].map(j => rows.some(r => r[j]));
+  const firstKept = keepRow.indexOf(true);
+  rows = rows.filter((_, i) => keepRow[i]).map(r => r.filter((_, j) => keepCol[j]));
+  if (!rows.length) return { rows, header: false };
+  const tr = trs[firstKept], runs = [...tr.getElementsByTagNameNS(W, "r")].filter(r => (r.textContent || "").trim());
+  const bold = runs.length > 0 && runs.every(r => {
+    const b = child(r, "rPr", "b");
+    return b && !["0", "false"].includes(attr(b, "val"));
+  });
+  const marked = Boolean(child(tr, "trPr", "tblHeader"));
+  const digits = s => /\d/.test(s), numbersBelow = rows.slice(1).flat().some(digits) && !rows[0].some(digits);
+  return { rows, header: marked || bold || numbersBelow };
 }
 const isRealTable = rows => rows.length >= 2 && Math.max(...rows.map(r => r.length)) >= 2
   && rows.flat().filter(Boolean).length >= Math.max(4, rows.flat().length * .6);
-/** The table read in one order: "asis" (cell after cell), "rows" (each row with the column headings), "columns". */
-export function tableText(rows, order) {
-  const head = rows[0], body = rows.slice(1), end = s => s.replace(/[.:,;]+$/, "");
-  if (order === "rows") return body.map(r => {  // "שנה 2000, אוכלוסייה: 5 מיליון, צפיפות: 300."
+/** The table read in one order: "asis" (cell after cell), "rows" or "columns". With header, the first row names
+ * the columns ("שנה 2000, אוכלוסייה: 5 מיליון"); without, rows and columns are counted ("שורה 1: אבא, משה"). */
+export function tableText(rows, order, header = true) {
+  const end = s => s.replace(/[.:,;]+$/, "");
+  const head = header ? rows[0] : rows[0].map(() => ""), body = header ? rows.slice(1) : rows;
+  if (order === "rows") return body.map((r, i) => {
+    if (!header) return r.some(Boolean) ? `שורה ${i + 1}: ${r.filter(Boolean).map(end).join(", ")}.` : "";
     const first = r[0] ? (head[0] ? `${end(head[0])} ${end(r[0])}` : end(r[0])) : "";
     const rest = r.slice(1).map((v, k) => v && (head[k + 1] ? `${end(head[k + 1])}: ${end(v)}` : end(v))).filter(Boolean).join(", ");
     return first && rest ? `${first}, ${rest}.` : (first || rest) && `${first || rest}.`;
   }).filter(Boolean).join("\n");
   if (order === "columns") return head.map((h, j) => {
     const values = body.map(r => r[j]).filter(Boolean).map(end);
-    return values.length ? `${h ? end(h) + ": " : ""}${values.join(", ")}.` : "";
+    return values.length ? `${header ? (h ? end(h) + ": " : "") : `עמודה ${j + 1}: `}${values.join(", ")}.` : "";
   }).filter(Boolean).join("\n");
   return rows.flat().filter(Boolean).join("\n");
 }
@@ -127,16 +147,16 @@ function readDocx(data) {
   function* items() {
     for (const p of blocks(root, true)) {
       if (!is(p, "tbl")) { yield p; continue; }
-      const rows = gridOf(p);
-      if (isRealTable(rows)) yield rows;
+      const grid = gridOf(p);
+      if (isRealTable(grid.rows)) yield grid;
       else yield* blocks(p);
     }
   }
   let gap = false;
   for (const p of items()) {
-    if (Array.isArray(p)) {
-      const text = tableText(p, "asis");
-      tables.push({ rows: p, text });
+    if (p.rows) {
+      const text = tableText(p.rows, "asis");
+      tables.push({ ...p, text });
       out.push({ text, marker: null, gap: false });
       gap = false;
       continue;
