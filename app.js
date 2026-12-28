@@ -1,4 +1,4 @@
-import { parse } from "./document.js";
+import { parse, tableText } from "./document.js";
 import * as drive from "./drive.js";
 import * as google from "./google.js";
 import { log, logging, since } from "./log.js";
@@ -124,10 +124,61 @@ async function load(text, read, source) {
     news("");
     closeReview();
     show();
+    if (data.tables?.length) await askTables(data.tables);
   } catch (err) {
     say($("fileStatus"), err.message, true);
     log("קובץ לא נפתח", { details: source, error: err.message });
   }
+}
+
+/* Tables: the teacher picks how each is read. The site arranges the text itself: no AI, no quota. */
+const short = (text, n = 110) => text.length > n ? text.slice(0, n).replace(/\s+\S*$/, "") + "…" : text;
+function askTable(table, k, all) {
+  const box = $("tableAsk"), rows = table.rows;
+  $("tableAskTitle").textContent = all > 1 ? `נמצאה טבלה בשאלון (${k + 1} מתוך ${all})` : "נמצאה טבלה בשאלון";
+  $("tableAskWhich").textContent = `${rows.length} שורות ו-${Math.max(...rows.map(r => r.length))} עמודות. כך היא מתחילה:`;
+  const preview = document.createElement("table");
+  for (const [i, r] of rows.slice(0, 3).entries()) {
+    const tr = preview.insertRow();
+    for (const v of r) tr.append(Object.assign(document.createElement(i ? "td" : "th"), { textContent: short(v, 40) }));
+  }
+  $("tablePreview").replaceChildren(preview);
+  for (const b of box.querySelectorAll("[data-order]")) {
+    const example = b.querySelector(".example");
+    const lines = tableText(rows, b.dataset.order).split("\n");
+    if (example) example.textContent = "לדוגמה: " + short(b.dataset.order === "asis" ? lines.slice(0, 5).join(", ") + "…" : lines[0]);
+  }
+  return new Promise(done => {
+    const pick = order => { box.close(); done(order); };
+    for (const b of box.querySelectorAll("[data-order]")) b.onclick = () => pick(b.dataset.order);
+    box.oncancel = e => { e.preventDefault(); pick("asis"); };  // Esc: leave the table as it is
+    box.showModal();
+  });
+}
+async function askTables(tables) {
+  const chosen = [], other = [];
+  for (const [k, table] of tables.entries()) {
+    const order = await askTable(table, k, tables.length);
+    chosen.push(order);
+    if (order === "other") { other.push(table); continue; }
+    if (order === "asis") continue;
+    const part = state.parts.find(p => p.text.includes(table.text));
+    if (part) part.text = part.text.replace(table.text, () => tableText(table.rows, order));
+  }
+  log("טבלה בשאלון", { details: `${tables.length} טבלאות: ${chosen.map(o => ({ rows: "לפי שורות", columns: "לפי עמודות", asis: "כמו שהיא", other: "משהו אחר" })[o]).join(", ")}` });
+  drawParts();
+  const arranged = chosen.filter(o => o === "rows" || o === "columns").length;
+  if (other.length) {
+    const wishes = $("wishes"), lines = other.map(t => `את הטבלה שמתחילה ב"${short(t.rows[0].filter(Boolean).join(", "), 60)}" להקריא כך: `);
+    wishes.value = (wishes.value.trim() ? wishes.value.trim() + "\n" : "") + lines.join("\n");
+    google.store("wishes", wishes.value);
+    $("refineBox").scrollIntoView({ block: "center" });
+    wishes.focus();
+    wishes.setSelectionRange(wishes.value.length, wishes.value.length);
+    $("refineBox").classList.add("flash");
+    setTimeout(() => $("refineBox").classList.remove("flash"), 2600);
+    news("כתבו בתיבה \"הנחיות מיוחדות לשיפור\" איך להקריא את הטבלה, ואחר כך לחצו על \"שיפור הטקסט להקראה בעזרת AI\"." + (arranged ? " שאר הטבלאות כבר סודרו בטקסט." : ""));
+  } else if (arranged) news(arranged > 1 ? "✓ הטבלאות סודרו בטקסט לפי הבחירה. כדאי לעבור עליהן בעורך לפני ההקלטה." : "✓ הטבלה סודרה בטקסט לפי הבחירה. כדאי לעבור עליה בעורך לפני ההקלטה.");
 }
 
 const opened = async (name, buffer) => ({ name, bytes: buffer.byteLength, ...await parse(buffer) });
@@ -154,6 +205,26 @@ $("drive").onclick = async () => {
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const TITLE = document.title;
 
+/* Something to read while waiting, a new one every few seconds */
+const TIPS = {
+  record: [
+    "☕ זה זמן טוב לכוס קפה. אנחנו ממשיכים לעבוד.",
+    "🎧 לפני שמעבירים לתלמיד, כדאי להאזין להקלטה עד הסוף.",
+    "🗂 אחרי ההקלטה אפשר להוריד גם קובץ נפרד לכל שאלה.",
+    "🔁 ההאזנה וההורדה משתמשות באותה הקלטה, כך שהמכסה לא נספרת פעמיים.",
+    "♿ בכפתור \"נגישות\" אפשר להגדיל את הטקסט באתר.",
+    "💬 יש רעיון לשיפור? אפשר לכתוב לנו בתחתית העמוד.",
+    "🌱 כל הקלטה כזו עוזרת לתלמיד לגשת למבחן בביטחון.",
+  ],
+  refine: [
+    "✨ השינויים יוצגו לאישור. שום דבר לא משתנה בלי האישור שלך.",
+    "☕ רגע של שקט. ה-AI עובר על הטקסט שורה אחרי שורה.",
+    "📝 אפשר לבחור לכל שינוי בנפרד אם לקבל אותו.",
+    "🔢 מספרים, קיצורים וסימנים מסודרים כך שיוקראו נכון.",
+    "💬 יש רעיון לשיפור? אפשר לכתוב לנו בתחתית העמוד.",
+  ],
+};
+
 function busy(kind, text) {
   clearInterval(busy.timer);
   state.busy = kind;
@@ -164,9 +235,11 @@ function busy(kind, text) {
   $("editor").inert = kind === "refine";  // an edit made now would be lost when the suggestions arrive
   document.title = kind ? "⏳ " + text : TITLE;
   if (kind) {
+    const tips = kind === "refine" ? TIPS.refine : TIPS.record, first = Math.floor(Math.random() * tips.length);
     const started = Date.now(), tick = () => {
       const seconds = (Date.now() - started) / 1000;
       $("workTime").textContent = "עברו " + clock(seconds) + (seconds > 90 ? ". עדיין עובד, שאלון ארוך או עומס אצל Google לוקחים יותר זמן." : "");
+      $("workTip").textContent = tips[(first + Math.floor(seconds / 8)) % tips.length];
     };
     $("workText").textContent = busy.text = text;
     $("progress").removeAttribute("value");

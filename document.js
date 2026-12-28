@@ -46,12 +46,35 @@ function numbering(root) {
   return out;
 }
 
-function* blocks(node) {
+function* blocks(node, tables = false) {
   for (const c of node.children) {
     if (isFallback(c)) continue;
+    if (tables && is(c, "tbl")) { yield c; continue; }
     if (is(c, "p")) yield c;
-    yield* blocks(c);
+    yield* blocks(c, tables);
   }
+}
+
+/* Tables: a real one (2 rows and 2 columns at least, mostly filled) goes in as one block, its cells one to a line,
+ * row after row. The teacher then picks how it is read (tableText). A table used only for layout is read as before. */
+function gridOf(tbl) {
+  return childrenOf(tbl, "tr").map(tr => childrenOf(tr, "tc").map(tc => tidy([...blocks(tc)].map(textOf).filter(Boolean).join(" "))));
+}
+const isRealTable = rows => rows.length >= 2 && Math.max(...rows.map(r => r.length)) >= 2
+  && rows.flat().filter(Boolean).length >= Math.max(4, rows.flat().length * .6);
+/** The table read in one order: "asis" (cell after cell), "rows" (each row with the column headings), "columns". */
+export function tableText(rows, order) {
+  const head = rows[0], body = rows.slice(1), end = s => s.replace(/[.:,;]+$/, "");
+  if (order === "rows") return body.map(r => {  // "שנה 2000, אוכלוסייה: 5 מיליון, צפיפות: 300."
+    const first = r[0] ? (head[0] ? `${end(head[0])} ${end(r[0])}` : end(r[0])) : "";
+    const rest = r.slice(1).map((v, k) => v && (head[k + 1] ? `${end(head[k + 1])}: ${end(v)}` : end(v))).filter(Boolean).join(", ");
+    return first && rest ? `${first}, ${rest}.` : (first || rest) && `${first || rest}.`;
+  }).filter(Boolean).join("\n");
+  if (order === "columns") return head.map((h, j) => {
+    const values = body.map(r => r[j]).filter(Boolean).map(end);
+    return values.length ? `${h ? end(h) + ": " : ""}${values.join(", ")}.` : "";
+  }).filter(Boolean).join("\n");
+  return rows.flat().filter(Boolean).join("\n");
 }
 
 /** Drop invisible direction marks and collapse spaces. */
@@ -99,9 +122,25 @@ function readDocx(data) {
   const formats = numbering(xml(files, "word/numbering.xml")), byStyle = {};
   for (const s of styles ? childrenOf(styles, "style") : []) byStyle[attr(s, "styleId")] = child(s, "pPr", "numPr");
 
-  const counts = {}, out = [];
+  const counts = {}, out = [], tables = [];
+  // Paragraphs in order; a real table comes as one item, a layout table as the paragraphs inside it.
+  function* items() {
+    for (const p of blocks(root, true)) {
+      if (!is(p, "tbl")) { yield p; continue; }
+      const rows = gridOf(p);
+      if (isRealTable(rows)) yield rows;
+      else yield* blocks(p);
+    }
+  }
   let gap = false;
-  for (const p of blocks(root)) {
+  for (const p of items()) {
+    if (Array.isArray(p)) {
+      const text = tableText(p, "asis");
+      tables.push({ rows: p, text });
+      out.push({ text, marker: null, gap: false });
+      gap = false;
+      continue;
+    }
     let text = textOf(p), marker = null;
     if (!text) { gap = true; continue; }
     const num = child(p, "pPr", "numPr") || byStyle[attr(child(p, "pPr", "pStyle"), "val")];
@@ -122,7 +161,7 @@ function readDocx(data) {
   const warnings = [], images = countImages(root);
   if (images) warnings.push(`נמצאו בקובץ תמונות או ציורים (${images}). הם לא יוקראו. אם הם נחוצים לשאלות, כדאי להוסיף להם תיאור.`);
   if (root.getElementsByTagNameNS(MATH, "oMath").length) warnings.push("נמצאו בקובץ נוסחאות. הן לא יוקראו, ויש לכתוב אותן במילים.");
-  return [out, warnings];
+  return [out, warnings, tables];
 }
 
 /* PDF */
@@ -272,6 +311,6 @@ export async function parse(buffer) {
   if ([0xd0, 0xcf, 0x11, 0xe0].every((b, i) => data[i] === b))
     throw bad('זה קובץ Word ישן (doc) או קובץ שמוגן בסיסמה. יש לפתוח אותו ב-Word, לבחור "שמירה בשם", לשמור בתור docx ללא סיסמה ולנסות שוב.');
   const isPdf = String.fromCharCode(...data.subarray(0, 1024)).includes("%PDF-");
-  const [list, warnings] = isPdf ? await readPdf(data) : readDocx(data);
-  return { parts: split(list), warnings };
+  const [list, warnings, tables = []] = isPdf ? await readPdf(data) : readDocx(data);
+  return { parts: split(list), warnings, tables };
 }

@@ -362,6 +362,20 @@
   </form>
 </aside>
 
+<dialog id="tableAsk" class="table-ask" aria-labelledby="tableAskTitle">
+  <h2 id="tableAskTitle">נמצאה טבלה בשאלון</h2>
+  <p id="tableAskWhich"></p>
+  <div id="tablePreview" class="table-preview"></div>
+  <p><strong>איך להקריא אותה לתלמיד?</strong> הטקסט ישתנה מיד בעורך, ואפשר יהיה לבדוק ולתקן אותו.</p>
+  <div class="table-orders">
+    <button type="button" data-order="rows"><strong>לפי שורות</strong><span class="example"></span></button>
+    <button type="button" data-order="columns"><strong>לפי עמודות</strong><span class="example"></span></button>
+    <button type="button" data-order="asis"><strong>כמו שהיא, תא אחרי תא</strong><span class="example"></span></button>
+    <button type="button" data-order="other"><strong>משהו אחר</strong><span>אכתוב בעצמי איך להקריא אותה, בתיבה "הנחיות מיוחדות לשיפור". אפשר גם לתקן את הטבלה ישירות בטקסט.</span></button>
+  </div>
+  <p class="hint">השורה הראשונה בטבלה נחשבת לשורת הכותרות.</p>
+</dialog>
+
 <dialog id="reply" class="reply" aria-labelledby="replyTitle">
   <h2 id="replyTitle">💬 תשובה להערה ששלחת</h2>
   <div id="replyList"></div>
@@ -370,9 +384,10 @@
 
 <footer id="dock" hidden>
   <div id="work" class="work" hidden>
-    <span class="spinner" aria-hidden="true"></span>
+    <span class="waiting" aria-hidden="true"><span class="orb"></span><span class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="sparks"><i>✦</i><i>✧</i><i>✦</i><i>✧</i></span></span>
     <p><strong id="workText" role="status"></strong> <span id="workTime"></span></p>
     <progress id="progress" max="1" aria-label="התקדמות"></progress>
+    <p id="workTip" class="work-tip"></p>
     <p id="stay" class="stay" hidden><span class="touch">📱 חשוב להישאר בדף הזה עם מסך דלוק עד הסוף. מעבר לאפליקציה אחרת או כיבוי המסך עלולים לעצור את העבודה.</span><span class="mouse">💻 חשוב לא לסגור את הדף ולא להכניס את המחשב למצב שינה עד הסוף.</span></p>
     <button id="cancel" type="button">ביטול</button>
   </div>
