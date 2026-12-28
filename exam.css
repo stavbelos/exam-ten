@@ -226,3 +226,21 @@ html.still .choice:hover { transform: none; }
 }
 html.still .waiting .bars i { transform: scaleY(.6); } html.still .waiting .bars i:nth-child(odd) { transform: scaleY(.9); } html.still .waiting .sparks i { opacity: 1; }
 @media (max-width: 680px) { .work .work-tip { font-size: 14px; } .waiting { width: 60px; height: 44px; } .waiting .bars { height: 32px; gap: 3px; } .waiting .bars i { width: 5px; } }
+
+/* The AI button: the main step before recording */
+.refine-go { justify-self: stretch; display: grid; justify-items: center; text-align: center; gap: 6px; margin-top: 12px; padding-top: 14px; border-top: 1px dashed #b9c5ec; }
+.refine-call { margin: 0; font-weight: 700; font-size: 19px; }
+.refine-main { font-size: 21px; padding: 14px 34px; border-radius: 16px; border-width: 2px; box-shadow: 0 6px 16px rgb(224 174 37 / .35); transition: transform .15s, box-shadow .15s; }
+.refine-main:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 10px 22px rgb(224 174 37 / .45); }
+.refine-why { margin: 0; max-width: 520px; font-size: 15px; color: var(--soft); }
+@media (max-width: 680px) { .refine-main { width: 100%; padding: 14px 16px; font-size: 19px; } }
+
+/* Header drawing: a page turns into a voice */
+.art-wave path { transform-box: fill-box; transform-origin: center; animation: wave 1.6s ease-in-out infinite; }
+.art-wave path:nth-child(2) { animation-delay: -.3s; } .art-wave path:nth-child(3) { animation-delay: -.6s; }
+.art-wave path:nth-child(4) { animation-delay: -.9s; } .art-wave path:nth-child(5) { animation-delay: -1.2s; } .art-wave path:nth-child(6) { animation-delay: -1.4s; }
+.art-letter, .art-star { transform-box: fill-box; transform-origin: center; animation: drift 4s ease-in-out infinite; }
+.art-letter.two, .art-star.two { animation-delay: -2s; }
+@keyframes drift { 50% { transform: translateY(-6px) rotate(6deg); } }
+@media (prefers-reduced-motion: reduce) { .art-wave path, .art-letter, .art-star { animation: none; } }
+html.still .art-wave path, html.still .art-letter, html.still .art-star { animation: none; }

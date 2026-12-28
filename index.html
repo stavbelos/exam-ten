@@ -73,15 +73,21 @@
   <a id="homeLink" href="#" class="button home-link" hidden>→ לדף הבית</a>
   <button type="button" class="a11y-inline" aria-haspopup="dialog" data-a11y-open><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4" r="2.2"/><path d="M5 8.5l7 1.5 7-1.5M12 10v5l-3.5 6.5M12 15l3.5 6.5"/></svg>נגישות</button>
   <svg class="art" viewBox="0 0 220 150" aria-hidden="true">
-    <path d="M110 128C88 112 56 108 26 112V52c30-4 62 0 84 16z" fill="#fff"/>
-    <path d="M110 128c22-16 54-20 84-16V52c-30-4-62 0-84 16z" fill="#fff3cf"/>
-    <path d="M110 68v60" stroke="#24305e" stroke-width="4"/>
-    <path d="M44 70c18-1 34 2 50 9M44 86c18-1 34 2 50 9" stroke="#9fb4e8" stroke-width="5" fill="none" stroke-linecap="round"/>
-    <path d="M176 70c-18-1-34 2-50 9M176 86c-18-1-34 2-50 9" stroke="#f3b23c" stroke-width="5" fill="none" stroke-linecap="round"/>
-    <path d="M58 58a52 46 0 0 1 104 0" fill="none" stroke="#24305e" stroke-width="9"/>
-    <rect x="46" y="50" width="22" height="36" rx="11" fill="#e8505b"/>
-    <rect x="152" y="50" width="22" height="36" rx="11" fill="#e8505b"/>
-    <path d="M30 44q-9-10 0-22M14 50q-16-17 0-36M190 44q9-10 0-22M206 50q16-17 0-36" fill="none" stroke="#24305e" stroke-width="5" stroke-linecap="round"/>
+    <g class="art-page" transform="rotate(-9 46 84)">
+      <rect x="16" y="44" width="60" height="76" rx="9" fill="#fff"/>
+      <path d="M29 62h34M29 75h34M29 88h34M29 101h20" stroke="#9fb4e8" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <path d="M80 66q14-18 32-10" fill="none" stroke="#fff" stroke-width="4" stroke-dasharray="1 9" stroke-linecap="round"/>
+    <path d="M112 28h80a18 18 0 0 1 18 18v44a18 18 0 0 1-18 18h-46l-18 16v-16h-16a18 18 0 0 1-18-18V46a18 18 0 0 1 18-18z" fill="#fff"/>
+    <g class="art-wave" stroke-width="8" stroke-linecap="round">
+      <path d="M122 61v14" stroke="#9fb4e8"/><path d="M134 53v30" stroke="#3550b8"/><path d="M146 46v44" stroke="#e8505b"/>
+      <path d="M158 50v36" stroke="#f3b23c"/><path d="M170 57v22" stroke="#3550b8"/><path d="M182 62v12" stroke="#9fb4e8"/>
+    </g>
+    <text class="art-letter" x="64" y="34" font-size="24" font-weight="700" fill="#24305e">א</text>
+    <text class="art-letter two" x="92" y="140" font-size="19" font-weight="700" fill="#e8505b">ב</text>
+    <path class="art-star" d="M204 4l3.5 8 8 3.5-8 3.5-3.5 8-3.5-8-8-3.5 8-3.5z" fill="#ffd45e"/>
+    <path class="art-star two" d="M12 22l2.5 5.5 5.5 2.5-5.5 2.5-2.5 5.5-2.5-5.5-5.5-2.5 5.5-2.5z" fill="#fff"/>
+    <circle cx="214" cy="124" r="4" fill="#fff"/><circle cx="104" cy="16" r="3" fill="#ffd45e"/>
   </svg>
 </header>
 
@@ -310,7 +316,10 @@
     <div id="refineBox" class="refine-box">
       <label for="wishes"><strong>הנחיות מיוחדות לשיפור</strong> (לא חובה)</label>
       <textarea id="wishes" rows="2" maxlength="3000" placeholder="לדוגמה: לנקד את כל השמות, לכתוב מספרים במילים, לקרוא את הקיצור מ&quot;מ כ&quot;ממלא מקום&quot;"></textarea>
-      <button id="refine" type="button" class="spark">שיפור הטקסט להקראה בעזרת AI</button>
+      <div class="refine-go">
+        <button id="refine" type="button" class="spark refine-main"><span aria-hidden="true">✨</span> שיפור הטקסט להקראה בעזרת AI</button>
+        <p class="refine-why">ה-AI מנקד מילים שעלולות להיקרא לא נכון ופותח קיצורים. כל שינוי מוצג לאישור לפני ההקלטה.</p>
+      </div>
     </div>
     <p id="refineStatus" role="status"></p>
     <div id="missed" class="notice missed" hidden>
