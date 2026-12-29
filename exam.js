@@ -299,12 +299,13 @@ $("finish").onclick = async () => {
   $("getAudio").hidden = !spoken;
   try {
     if (spoken && !state.built) state.built = await spokenAnswers();
-    $("resultsText").textContent = `נכתבו תשובות ל-${typed} שאלות, והוקלטו תשובות ל-${spoken} שאלות.`
-      + (spoken ? " יש להוריד את שני הקבצים." : " יש להוריד את קובץ ה-Word.");
+    $("resultsText").textContent = `נכתבו תשובות ל-${typed} שאלות, והוקלטו תשובות ל-${spoken} שאלות. קובץ ה-Word עם התשובות ירד למחשב.`
+      + (spoken ? " יש להוריד גם את קובץ השמע." : "");
   } catch {
-    $("resultsText").textContent = "לא הצלחנו להכין את קובץ השמע. ההקלטות שמורות בדפדפן, ואפשר לנסות שוב.";
+    $("resultsText").textContent = "קובץ ה-Word עם התשובות ירד למחשב. לא הצלחנו להכין את קובץ השמע. ההקלטות שמורות בדפדפן, ואפשר לנסות שוב.";
     $("getAudio").hidden = true;
   } finally { $("finish").disabled = false; }
+  $("getWord").click();  // the button says it downloads, so it does (students clicked it again and again)
   $("results").scrollIntoView({ behavior: "smooth", block: "center" });
   log("אזור בחינה: מבחן הסתיים", { details: `${state.exam.questions.length} שאלות, ${typed} בכתב, ${spoken} בקול` });
 };

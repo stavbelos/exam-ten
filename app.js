@@ -489,6 +489,12 @@ async function record() {
   if (ready) return ready;
   const made = wanted(), body = JSON.parse(made);
   if (!body.parts.length) throw new Error("לא נבחרו חלקים להקראה.");
+  // A whole book once went to the recorder: it needed more requests than a day allows, and was cancelled again and again
+  const texts = body.parts.map(p => p.text), needed = google.wholeTexts(texts).length, u = google.usage().speech;
+  const left = Math.max(u.limit - u.used, 0), minutes = Math.round(letterCount(texts) / 8 / 60);
+  if (needed > 3 && needed > left && !confirm(`הטקסט ארוך מאוד: כ-${minutes} דקות הקראה, שדורשות ${needed} בקשות ל-Google. `
+    + `לפי מה שנספר במכשיר הזה נשארו היום כ-${left} בקשות, ולכן כנראה שההקלטה לא תושלם היום.\n\n`
+    + `כדאי לבטל את הסימון "להקריא" בחלקים שלא צריך, או להקליט את השאלון בכמה ימים.\n\nלהתחיל בכל זאת?`)) return null;
   stopPreview();
   busy("record", "Google מקליטה את כל הטקסט. זה עשוי להימשך כמה דקות…");
   const stop = working = new AbortController(), started = Date.now();
@@ -653,5 +659,12 @@ $("privacy").textContent = PRIVACY;
 $("voice").replaceChildren(...google.VOICES.map(v => new Option(`${v.id} (${v.sex === "f" ? "אישה" : "גבר"})`, v.id)));
 show();
 log("כניסה", { details: state.hasKey ? "עם מפתח שמור" : "בלי מפתח" });
-addEventListener("error", e => log("שגיאה בדף", { error: `${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno})` }));
+addEventListener("error", e => {
+  log("שגיאה בדף", { error: `${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno})` });
+  // a browser that kept an old copy of one file next to a new copy of another: loading again fetches both anew
+  if (/does not provide an export|import/i.test(e.message || "") && !sessionStorage.getItem("reloaded")) {
+    sessionStorage.setItem("reloaded", "1");
+    setTimeout(() => location.reload(), 500);  // time for the log line to leave
+  }
+});
 addEventListener("unhandledrejection", e => log("שגיאה בדף", { error: String(e.reason?.message || e.reason) }));

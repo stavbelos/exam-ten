@@ -103,7 +103,28 @@ function fib(doc) {
   const csw = v.getUint16(32, true), lw = 34 + csw * 2 + 2, cslw = v.getUint16(lw - 2, true);
   const fcLcb = lw + cslw * 4 + 2, count = v.getUint16(fcLcb - 2, true);
   const pair = i => i < count ? [v.getUint32(fcLcb + i * 8, true), v.getUint32(fcLcb + i * 8 + 4, true)] : [0, 0];
-  return { flags, ccpText: v.getInt32(lw + 3 * 4, true), pair };
+  // character counts of the parts: main text, footnotes, headers, macros, comments, endnotes, text boxes
+  const [ccpText, ccpFtn, ccpHdd, ccpMcr, ccpAtn, ccpEdn, ccpTxbx] = [3, 4, 5, 6, 7, 8, 9].map(i => Math.max(v.getInt32(lw + i * 4, true), 0));
+  return { flags, ccpText, boxStart: ccpText + ccpFtn + ccpHdd + ccpMcr + ccpAtn + ccpEdn, ccpTxbx, pair };
+}
+
+/** Text boxes: [{at, from, to}] - the character of the shape that holds each one in the main text (or -1 when
+ *  it is not found, as in a group of shapes), and where its text lies, counted from the start of the file's text. */
+function textBoxes(table, [fcSpa, lcbSpa], [fcTxbx, lcbTxbx], boxStart) {
+  if (!lcbTxbx || fcTxbx + lcbTxbx > table.length) return [];
+  const v = new DataView(table.buffer, table.byteOffset, table.length), anchors = new Map();
+  if (lcbSpa && fcSpa + lcbSpa <= table.length) {
+    const n = (lcbSpa - 4) / 30;  // CPs (4 bytes) and FSPA (26 bytes, the shape id first)
+    for (let i = 0; i < n; i++) anchors.set(v.getInt32(fcSpa + (n + 1) * 4 + i * 26, true), v.getUint32(fcSpa + i * 4, true));
+  }
+  const n = (lcbTxbx - 4) / 26, out = [];  // CPs (4 bytes) and FTXBXS (22 bytes)
+  for (let i = 0; i < n; i++) {
+    const info = fcTxbx + (n + 1) * 4 + i * 22;
+    if (v.getUint16(info + 8, true)) continue;  // a reusable slot, not a text box
+    const from = v.getUint32(fcTxbx + i * 4, true), to = v.getUint32(fcTxbx + (i + 1) * 4, true);
+    if (to > from) out.push({ at: anchors.get(v.getInt32(info + 14, true)) ?? -1, from: boxStart + from, to: boxStart + to });
+  }
+  return out;
 }
 
 /** Lists: ilfo (1, 2, ...) -> for each level [format, start]. */
@@ -187,7 +208,8 @@ function paragraphs(doc, table, [fc, lcb]) {
 
 /** The main text of a .doc file, and for each character its position in the file. */
 function wordText(streams) {
-  const doc = streams.WordDocument(), { flags, ccpText, pair } = fib(doc);
+  const doc = streams.WordDocument(), { flags, ccpText, boxStart, ccpTxbx, pair } = fib(doc);
+  const total = ccpTxbx ? boxStart + ccpTxbx : ccpText;  // the text boxes come after the other parts
   if (flags & 0x0100) throw bad(LOCKED);
   const table = streams[flags & 0x0200 ? "1Table" : "0Table"]?.();
   if (!table) throw bad(BROKEN);
@@ -202,9 +224,9 @@ function wordText(streams) {
   if (!Number.isInteger(n) || plc + lcb > table.length) throw bad(BROKEN);
   let text = "";
   const pieces = [];  // [first character, file position, bytes for each character]
-  for (let i = 0; i < n && text.length < ccpText; i++) {
+  for (let i = 0; i < n && text.length < total; i++) {
     const cp = t.getUint32(plc + i * 4, true), next = t.getUint32(plc + (i + 1) * 4, true);
-    const count = Math.min(next - cp, ccpText - text.length);
+    const count = Math.min(next - cp, total - text.length);
     const fc = t.getUint32(plc + (n + 1) * 4 + i * 8 + 2, true);
     if (fc & 0x40000000) {  // 8-bit characters
       const start = (fc & 0x3fffffff) / 2;
@@ -233,7 +255,9 @@ function wordText(streams) {
     const levels = ilfo && numbering[ilfo];
     return levels ? [ilfo, ilvl, levels[Math.min(ilvl, levels.length - 1)]] : null;
   };
-  return { text, listAt };
+  let boxes = [];
+  try { if (ccpTxbx) boxes = textBoxes(table, pair(40), pair(56), boxStart).filter(b => b.to <= text.length); } catch { boxes = []; }
+  return { text, ccpText, boxes, listAt };
 }
 
 /** .doc bytes -> [paragraphs, images]. A paragraph is {text, gap, list}: gap when empty lines came before it,
@@ -243,24 +267,16 @@ export function readDoc(data) {
   try { streams = compound(data); } catch { throw bad(BROKEN); }
   if (streams.EncryptedPackage) throw bad(LOCKED);
   if (!streams.WordDocument) throw bad("זה אינו קובץ Word. אפשר לבחור קובץ Word או PDF.");
-  let raw, listAt;
-  try { ({ text: raw, listAt } = wordText(streams)); } catch (e) { throw e.message === LOCKED ? e : bad(BROKEN); }
+  let raw, ccpText, boxes, listAt;
+  try { ({ text: raw, ccpText, boxes, listAt } = wordText(streams)); } catch (e) { throw e.message === LOCKED ? e : bad(BROKEN); }
   const out = [];
-  let gap = false, images = 0, line = "", lines = [], depth = 0;
-  const shown = [];
+  let gap = false, images = 0, line = "", lines = [], depth = 0, shown = [];
   const clean = s => s.replace(/\x1e/g, "-").replace(/[\x00-\x08\x0e-\x1f\u200e\u200f]/g, "").replace(/[\t\xa0 ]+/g, " ").trim();
-  for (let cp = 0; cp < raw.length; cp++) {
-    const ch = raw[cp];
-    // Fields: keep what they show (after \x14), drop their codes (from \x13 to \x14). They can nest.
-    if (ch === "\x13") { depth++; shown.push(false); continue; }
-    if (ch === "\x14" && depth) { shown[depth - 1] = true; continue; }
-    if (ch === "\x15" && depth) { depth--; shown.pop(); continue; }
-    if (depth && !shown[depth - 1]) continue;
-    if (ch === "\x01" || ch === "\x08") images++;
-    if (ch === "\x0b" || ch === "\x0c") { lines.push(line); line = ""; continue; }  // a line or page break inside a paragraph
-    if (ch !== "\r" && ch !== "\x07") { line += ch; continue; }
+  const held = new Map();  // the main text's character of a shape -> its text boxes
+  for (const b of boxes) if (b.at >= 0 && b.at < ccpText) held.set(b.at, [...held.get(b.at) || [], b]);
+  const paragraph = cp => {
     lines.push(line);
-    const list = listAt(cp);
+    const list = cp < 0 ? null : listAt(cp);
     let first = true;
     for (const l of lines.map(clean)) {
       if (!l) { gap = true; continue; }
@@ -269,7 +285,37 @@ export function readDoc(data) {
     }
     if (first) gap = true;
     lines = []; line = "";
-  }
-  if (clean(line)) out.push({ text: clean(line), gap, list: null });
+  };
+  /** Reads the characters from..to; returns the text boxes whose shapes it passed. */
+  const read = (from, to) => {
+    const passed = [];
+    for (let cp = from; cp < to; cp++) {
+      const ch = raw[cp];
+      // Fields: keep what they show (after \x14), drop their codes (from \x13 to \x14). They can nest.
+      if (ch === "\x13") { depth++; shown.push(false); continue; }
+      if (ch === "\x14" && depth) { shown[depth - 1] = true; continue; }
+      if (ch === "\x15" && depth) { depth--; shown.pop(); continue; }
+      if (depth && !shown[depth - 1]) continue;
+      if (ch === "\x08" && held.has(cp)) passed.push(...held.get(cp));
+      else if (ch === "\x01" || ch === "\x08") images++;
+      if (ch === "\x0b" || ch === "\x0c") { lines.push(line); line = ""; continue; }  // a line or page break inside a paragraph
+      if (ch !== "\r" && ch !== "\x07") { line += ch; continue; }
+      paragraph(cp);
+      for (const b of passed.splice(0)) box(b);
+    }
+    return passed;
+  };
+  // A text box is read after the paragraph that holds it, like in a docx file.
+  const box = b => {
+    const [d, s] = [depth, shown];
+    depth = 0; shown = [];
+    read(b.from, b.to);
+    if (clean(line) || lines.length) paragraph(-1);
+    [depth, shown] = [d, s];
+  };
+  const left = read(0, ccpText);
+  if (clean(line)) paragraph(-1);
+  for (const b of left) box(b);
+  for (const b of boxes) if (!(b.at >= 0 && b.at < ccpText)) box(b);  // shapes not found: their text at the end
   return [out, images];
 }

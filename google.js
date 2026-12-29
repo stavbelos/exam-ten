@@ -7,7 +7,8 @@ const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
 const SPEECH = "gemini-3.8-flash-tts", TEXT = "gemini-3.8-flash";
 const RATE = 24000;
 const MAX_SECONDS = 655;  // one answer holds at most 16,384 audio tokens, 25 per second
-const MAX_CHARS = 6000;   // letters that safely fit in one request
+const MAX_CHARS = 6000;   // letters of text to improve in one request
+const SPEECH_CHARS = 4800;  // letters read in one request: the log shows 8-11 a second (spaces included), so 4800 stay under MAX_SECONDS
 const OFFLINE = "אין חיבור ל-Google. יש לבדוק את החיבור לאינטרנט.";
 
 export const VOICES = [  // the first is the default
@@ -95,6 +96,9 @@ const KEEP_OPEN = " חשוב להשאיר את הדף פתוח על המסך ע�
 const passing = text => Object.assign(new Error(text), { passing: true });
 /* Waits before each new try when Google is busy. The text is the heart of the site, so it is given about five minutes */
 const WAITS = { text: [20, 40, 60, 90, 90], speechLimit: [20, 45], speech: [20] };
+/* Milliseconds without any news from Google before a request counts as stuck. Audio arrives every few seconds;
+ * the text model may think for a while before it writes. */
+const STALL = { speech: 150000, text: 420000 };
 
 /** One request, streamed so that a long answer does not time out. Calls onDelta for each piece, and onRestart
  * before trying again after an answer that broke off; returns {cut, tokens}.
@@ -114,11 +118,27 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
     const state = () => `${model}, אחרי ${Math.round((Date.now() - started) / 1000)} שניות, הגיעו `
       + (kind === "speech" ? `${Math.round(received * 3 / 4 / 2 / RATE)} שניות הקלטה` : `${received} תווים`) + (hidden() ? ", הדף היה ברקע" : ", הדף היה על המסך");
     const counted = tokens => count(kind, tokens);
+    // A request that hangs: no answer and no error. Audio streams faster than it plays, so a long silence means stuck.
+    const mine = new AbortController(), quiet = STALL[kind];
+    let stalled = false, timer;
+    const poke = () => { clearTimeout(timer); timer = setTimeout(() => { stalled = true; mine.abort(); }, quiet); };
+    const stop = () => mine.abort(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    const done = () => { clearTimeout(timer); signal.removeEventListener("abort", stop); };
+    poke();
     try {
-      r = await fetch(`${GEMINI}/interactions`, { method: "POST", signal, body: JSON.stringify({ ...payload, model, stream: true, store: false }),
+      r = await fetch(`${GEMINI}/interactions`, { method: "POST", signal: mine.signal, body: JSON.stringify({ ...payload, model, stream: true, store: false }),
         headers: { "x-goog-api-key": key, "Content-Type": "application/json" } });
     } catch (e) {
+      done();
       if (signal.aborted) { counted(0); throw e; }
+      if (stalled) {
+        counted(0);
+        report(kind, `אין תשובה מ-Google${again ? ", מנסה שוב" : " גם בניסיון החוזר"} (${state()})`, "stalled before the answer");
+        if (!again--) throw passing("Google לא ענתה במשך כמה דקות. אפשר לנסות שוב בעוד כמה דקות." + (hidden() ? KEEP_OPEN : ""));
+        live.status("Google לא ענתה. מנסה שוב…");
+        continue;
+      }
       if (!navigator.onLine) { report(kind, `אין חיבור לאינטרנט (${state()})`, String(e)); throw new Error(OFFLINE); }
       counted(0);  // it may have counted against the daily limit, so it is not repeated
       report(kind, `החיבור נקטע לפני שהתחילה תשובה (${state()})`, String(e));
@@ -129,6 +149,7 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
       let end = null, tokens = 0, problem = "", dropped = false;
       try {
         for await (const event of events(r.body)) {
+          poke();
           if (event.event_type === "step.delta" && event.delta) { received += (event.delta.data || event.delta.text || "").length; onDelta(event.delta); }
           if (event.event_type === "error" || event.error) problem ||= JSON.stringify(event.error || event);
           if (event.interaction?.usage) tokens = event.interaction.usage.total_tokens || 0;
@@ -137,8 +158,12 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
             if (end === "failed") problem ||= "interaction failed: " + JSON.stringify(event.interaction?.error || event.interaction?.status_details || "");
           }
         }
-      } catch (e) { if (signal.aborted) throw e; dropped = !problem; problem ||= "החיבור נסגר באמצע התשובה: " + String(e); }
-      finally { counted(tokens); }
+      } catch (e) {
+        if (signal.aborted) throw e;
+        dropped = !problem;
+        problem ||= stalled ? `לא הגיע שום דבר במשך ${quiet / 1000} שניות` : "החיבור נסגר באמצע התשובה: " + String(e);
+      }
+      finally { counted(tokens); done(); }
       if (!problem && !end) problem = "התשובה נגמרה בלי סיום מסודר";
       if (!problem) return { cut: end === "incomplete", tokens };
       report(kind, `התשובה נקטעה באמצע${again ? ", מנסה שוב" : " גם בניסיון החוזר"} (${state()})`, problem);
@@ -150,6 +175,7 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
       continue;
     }
     const text = await r.text().catch(() => ""), raw = `${r.status} ${text}`;
+    done();
     if ([401, 403].includes(r.status) || r.status === 400 && text.includes("API key")) {
       report(kind, "המפתח נדחה", raw);
       throw new Error("המפתח האישי אינו תקין או שאין לו הרשאה. אפשר להחליף אותו בתחילת הדף.");
@@ -201,16 +227,29 @@ const letters = text => bare(text).length;
 
 /** The questionnaire as one request; more only when it would not fit in one answer.
  * Also where each block (a question, a passage: text between empty lines) starts: {request, at: letters before it in that request}. */
+/** A line longer than one request (a whole page pasted as one paragraph) is cut between sentences, or between words. */
+function cut(line) {
+  if (letters(line) <= SPEECH_CHARS) return [line];
+  const out = [];
+  let now = "";
+  for (const piece of line.split(/(?<=[.?!:;])\s+/).flatMap(s => letters(s) > SPEECH_CHARS ? s.split(/\s+/) : [s])) {
+    if (now && letters(now) + letters(piece) > SPEECH_CHARS) { out.push(now); now = ""; }
+    now += (now ? " " : "") + piece;
+  }
+  if (now) out.push(now);
+  return out;
+}
+
 export function plan(texts) {
   const out = [], sizes = [], blocks = [];
   let size = 0;
   for (const raw of texts.flatMap(t => t.split(/\n\s*\n/))) {
-    const group = raw.split("\n").filter(hasWords).map(speakable);
+    const group = raw.split("\n").filter(hasWords).map(speakable).flatMap(cut);
     if (!group.length) continue;
-    const fits = size + group.reduce((n, x) => n + letters(x), 0) <= MAX_CHARS;
+    const fits = size + group.reduce((n, x) => n + letters(x), 0) <= SPEECH_CHARS;
     group.forEach((line, i) => {
       // A new request starts between questions; inside one only if it is too long by itself.
-      if (!out.length || !i && !fits || size + letters(line) > MAX_CHARS) { out.push(line); size = 0; }
+      if (!out.length || !i && !fits || size + letters(line) > SPEECH_CHARS) { out.push(line); size = 0; }
       else out[out.length - 1] += (i ? "\n" : LONG_PAUSE) + line;
       if (!i) blocks.push({ request: out.length - 1, at: size, text: raw.trim() });
       size += letters(line);
@@ -314,7 +353,7 @@ export async function record(texts, settings, signal, onProgress = () => {}) {
     return { blob: new Blob([tag, await toMp3(pieces, encodeSignal)], { type: "audio/mpeg" }), seconds: Math.round(offset), suspect, tokens, questions };
   };
   for (const [i, text] of requests.entries()) {
-    const expected = letters(text) / 12;
+    const expected = letters(text) / 10;
     let made;
     try {
       made = await speakOne(text, settings, signal, s => onProgress((i + Math.min(s / expected, .98)) / requests.length, i + 1, requests.length));

@@ -115,7 +115,9 @@ function textOf(p) {
   return tidy(out);
 }
 
-const countImages = node => [...node.children].reduce((n, c) => isFallback(c) ? n : n + (is(c, "drawing") || is(c, "pict")) + countImages(c), 0);
+// a text box is a drawing too, but its text is read, so it is not counted
+const countImages = node => [...node.children].reduce((n, c) => isFallback(c) ? n
+  : n + ((is(c, "drawing") || is(c, "pict")) && !c.getElementsByTagNameNS(W, "txbxContent").length) + countImages(c), 0);
 
 /** A number, letter or bullet typed at the start of a line: [marker, the rest of the line]. */
 export function typedMarker(text) {
