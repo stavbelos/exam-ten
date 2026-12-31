@@ -87,6 +87,14 @@ textarea { width: 100%; padding: 10px 12px; margin: 0 0 6px; resize: vertical; l
 .status { color: var(--soft); }
 .status.error { color: var(--bad); }
 .parts-help { color: var(--soft); margin: 0 0 10px; }
+/* Text not to be read, between ⟦ ⟧: painted on a layer behind the text box, in exactly the same place */
+.text-wrap { position: relative; margin-bottom: 6px; background: var(--card); border-radius: 10px; }
+.text-wrap textarea { position: relative; display: block; margin: 0; background: transparent; }
+.text-back { position: absolute; inset: 0; padding: 10px 12px; border: 1px solid transparent; border-radius: 10px; overflow: hidden;
+  line-height: 1.75; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; pointer-events: none; }
+html.contrast .text-back { border-width: 2px; }
+.text-back mark { color: transparent; background: #e3e6ef; border-radius: 4px; text-decoration: line-through 2px #7d84a3; }
+html.contrast .text-back mark { background: #ccc; text-decoration-color: #000; }
 /* What to do with a selected passage: above the bottom bar, while a passage is selected */
 .passage { position: fixed; inset-inline: 0; z-index: 6; margin-inline: auto; width: min(860px, calc(100% - 20px)); background: #fff;
   border: 2px solid var(--blue); border-radius: 14px; padding: 8px 14px 10px; box-shadow: 0 6px 24px rgb(36 48 94 / .28); }

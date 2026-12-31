@@ -343,14 +343,13 @@
     </div>
 
     <div id="editor">
-      <p class="parts-help">מסמנים קטע בטקסט כדי לשמוע רק אותו, להפריד אותו לחלק משלו, או לא להקריא אותו.</p>
+      <p class="parts-help">מסמנים קטע בטקסט כדי לשמוע רק אותו, או כדי לא להקריא אותו.</p>
       <div id="parts"></div>
       <div id="pick" class="passage" role="group" aria-label="פעולות על הקטע המסומן" hidden>
         <div class="passage-head"><strong id="pickWhat"></strong><button id="pickClose" type="button" class="quiet" aria-label="סגירה">✕</button></div>
         <div class="row">
           <button id="pickListen" type="button">▶ האזנה לקטע</button>
           <button id="pickSkip" type="button">🚫 לא להקריא</button>
-          <button id="pickOwn" type="button">✂ חלק נפרד</button>
           <span id="pickStatus" class="status" role="status"></span>
         </div>
         <p id="pickCost" class="passage-cost"></p>
@@ -454,7 +453,10 @@
       <input class="title" aria-label="שם החלק">
       <label class="check"><input type="checkbox" class="include" checked> להקריא</label>
     </div>
-    <textarea aria-label="הטקסט להקראה" spellcheck="false"></textarea>
+    <div class="text-wrap">
+      <div class="text-back" aria-hidden="true"></div>
+      <textarea aria-label="הטקסט להקראה. קטע בין הסימנים ⟦ ⟧ לא יוקרא." spellcheck="false"></textarea>
+    </div>
     <div class="row">
       <button type="button" class="listen">האזנה</button>
       <button type="button" class="quiet split" title="מפצל את החלק במקום שבו נמצא הסמן">פיצול כאן</button>

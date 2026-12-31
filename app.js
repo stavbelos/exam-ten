@@ -99,14 +99,32 @@ async function preview(button, text, status, event) {
   }
 }
 
-/* A passage selected in one part: listen to it, keep it out of the reading, or make it a part of its own */
+/* Text not to be read: kept in the text between ⟦ ⟧, so that it moves with every edit, and painted grey behind it */
 const titleFrom = text => text.trim().split("\n")[0].split(/\s+/).slice(0, 5).join(" ").slice(0, 40);
-let picked = null;  // {i, from, to} in state.parts[i].text
+const SKIP = /⟦[^⟦⟧]*⟧/g;
+/** [from, to) of each passage not to be read, the signs included. */
+const skipped = text => [...text.matchAll(SKIP)].map(m => [m.index, m.index + m[0].length]);
+/** What is read aloud: without the passages not to be read, and without a sign left alone. */
+const spoken = text => text.replace(SKIP, " ").replace(/[⟦⟧]/g, "").replace(/[ \t]{2,}/g, " ").replace(/[ \t]+$/gm, "");
+function paint(back, text) {
+  const out = [];
+  let at = 0;
+  for (const [from, to] of skipped(text)) {
+    out.push(text.slice(at, from), Object.assign(document.createElement("mark"), { textContent: text.slice(from, to) }));
+    at = to;
+  }
+  out.push(text.slice(at) + "\n\u200b");  // a last empty line has height in the text box too
+  back.replaceChildren(...out);
+}
+
+/* A passage selected in one part: listen to it, or keep it out of the reading */
+let picked = null;  // {i, from, to, off: true when it is all inside passages not read} in state.parts[i].text
 function watchPick(area, i) {
   const check = () => requestAnimationFrame(() => {
     if (document.activeElement !== area) return;
-    const from = area.selectionStart, to = area.selectionEnd;
-    if (to > from && hasWords(area.value.slice(from, to))) picked = { i, from, to };
+    const from = area.selectionStart, to = area.selectionEnd, inside = skipped(area.value).find(([a, b]) => a < to && b > from || a < from && from < b);
+    if (to > from && hasWords(area.value.slice(from, to))) picked = { i, from, to, off: Boolean(inside) && !hasWords(spoken(area.value.slice(from, to))) };
+    else if (inside) picked = { i, from: inside[0], to: inside[1], off: true };  // the cursor in a passage not read: offer to bring it back
     else if (picked?.i === i || !picked) picked = null;
     drawPick();
   });
@@ -117,19 +135,32 @@ document.addEventListener("selectionchange", () => {
   const area = document.activeElement;
   if (area?.matches?.(".part textarea")) area.dispatchEvent(new Event("selectionchange"));
 });
+/** Just above the phone's keyboard when it is open; otherwise just above the bar at the bottom. */
+function placePick() {
+  const bar = $("pick");
+  if (bar.hidden) return;
+  const view = window.visualViewport, under = view ? Math.max(0, innerHeight - view.height - view.offsetTop) : 0;
+  const keyboard = under > 100, dock = $("dock").hidden || keyboard ? 0 : $("dock").getBoundingClientRect().height;
+  bar.style.bottom = under + dock + 8 + "px";
+}
+window.visualViewport?.addEventListener("resize", placePick);
+window.visualViewport?.addEventListener("scroll", placePick);
+new ResizeObserver(placePick).observe($("dock"));
 function drawPick() {
   const bar = $("pick"), busy = previewButton === $("pickListen") || $("pickListen").disabled || $("pickListen").dataset.ready;
   if (!picked && !busy) { bar.hidden = true; return; }
   bar.hidden = false;
-  bar.style.bottom = ($("dock").hidden ? 0 : $("dock").offsetHeight) + 10 + "px";
   if (picked) {
-    const text = state.parts[picked.i].text.slice(picked.from, picked.to);
-    $("pickWhat").textContent = `הקטע המסומן (${letterCount([text]).toLocaleString("he")} אותיות):`;
+    const text = state.parts[picked.i].text.slice(picked.from, picked.to).replace(/[⟦⟧]/g, "");
+    $("pickWhat").textContent = picked.off ? "הקטע הזה לא יוקרא." : `הקטע המסומן (${letterCount([text]).toLocaleString("he")} אותיות):`;
+    $("pickSkip").textContent = picked.off ? "↩ להחזיר להקראה" : "🚫 לא להקריא";
   }
   const u = google.usage().speech, left = Math.max(0, u.limit - u.used);
   $("pickCost").textContent = `האזנה לקטע משתמשת בבקשה אחת מהמכסה היומית, כמו הקלטה. נשארו היום כ-${left}.`;
   $("pickCost").classList.toggle("error", left <= 2);
-  $("pickSkip").disabled = $("pickOwn").disabled = !picked;
+  $("pickSkip").disabled = !picked;
+  $("pickListen").hidden = Boolean(picked?.off) && previewButton !== $("pickListen");
+  placePick();
 }
 document.addEventListener("pointerdown", e => {  // a click elsewhere puts the bar away, unless it is reading
   if (!picked || e.target.closest("#pick, .part textarea")) return;
@@ -138,28 +169,27 @@ document.addEventListener("pointerdown", e => {  // a click elsewhere puts the b
 $("pickClose").onclick = () => { picked = null; if (previewButton === $("pickListen")) stopPreview(); forget($("pickListen")); say($("pickStatus"), ""); drawPick(); };
 $("pickListen").onclick = () => {
   if (!picked && !$("pickListen").dataset.ready && previewButton !== $("pickListen")) return;
-  const text = picked ? state.parts[picked.i].text.slice(picked.from, picked.to) : "";
+  const text = picked ? spoken(state.parts[picked.i].text.slice(picked.from, picked.to)) : "";
   preview($("pickListen"), text, $("pickStatus"), "האזנה לקטע");
 };
-/** Cuts part i into what is before, the passage and what is after; the passage gets these settings. */
-function cutOut(as) {
-  const { i, from, to } = picked, part = state.parts[i];
-  const before = part.text.slice(0, from).trim(), middle = part.text.slice(from, to).trim(), after = part.text.slice(to).trim();
-  const made = [];
-  if (before) made.push({ ...part, text: before });
-  made.push(newPart({ title: as.title || titleFrom(middle), text: middle, include: as.include }));
-  if (after) made.push(newPart({ title: titleFrom(after), text: after, include: part.include }));
-  if (!before) made[0].id = part.id;
-  state.parts.splice(i, 1, ...made);
+/** Marks the picked passage as not to be read, or brings it back; passages it touches join it. */
+$("pickSkip").onclick = () => {
+  if (!picked) return;
+  const { i, off } = picked, part = state.parts[i], text = part.text;
+  let { from, to } = picked;
+  for (const [a, b] of skipped(text)) if (a < to && b > from) { from = Math.min(from, a); to = Math.max(to, b); }
+  while (from < to && /\s/.test(text[from])) from++;
+  while (to > from && /\s/.test(text[to - 1])) to--;
+  const inner = text.slice(from, to).replace(/[⟦⟧]/g, "");
+  part.text = text.slice(0, from) + (off ? inner : `⟦${inner}⟧`) + text.slice(to);
+  const el = $("parts").children[i], area = el.querySelector("textarea");
+  area.value = part.text;
+  area.dispatchEvent(new Event("input"));  // sizes the box, paints the marks, and drops a sound made of the old text
+  say(el.querySelector(".status"), off ? "הקטע יוקרא שוב." : "הקטע המסומן באפור לא יוקרא. כדי להחזיר אותו, לוחצים עליו ובוחרים \"להחזיר להקראה\".");
   picked = null;
-  drawParts();
-  const k = i + (before ? 1 : 0), el = $("parts").children[k];
-  say(el.querySelector(".status"), as.note);
-  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-}
-$("pickSkip").onclick = () => picked && cutOut({ title: "לא להקריא", include: false,
-  note: "הקטע הזה לא יוקרא. כדי להחזיר אותו, מסמנים שוב \"להקריא\"." });
-$("pickOwn").onclick = () => picked && cutOut({ include: true, note: "הקטע הזה הוא עכשיו חלק נפרד." });
+  area.blur();  // the keyboard goes away, and the marked text can be seen
+  drawPick();
+};
 
 function drawParts() {
   picked = null;
@@ -173,7 +203,8 @@ function drawParts() {
     el.classList.toggle("off", !part.include);
     get(".include").onchange = e => { part.include = e.target.checked; el.classList.toggle("off", !part.include); };
     area.value = part.text;
-    const fit = () => { area.style.height = "auto"; area.style.height = area.scrollHeight + 4 + "px"; };
+    const back = get(".text-back");
+    const fit = () => { area.style.height = "auto"; area.style.height = area.scrollHeight + 4 + "px"; paint(back, area.value); };
     area.oninput = () => {
       part.text = area.value; fit();
       const listen = get(".listen");
@@ -182,13 +213,15 @@ function drawParts() {
     requestAnimationFrame(fit);
     watchPick(area, i);
 
-    get(".listen").onclick = e => preview(e.currentTarget, part.text, status, "האזנה לחלק");
+    get(".listen").onclick = e => preview(e.currentTarget, spoken(part.text), status, "האזנה לחלק");
     get(".listen").hidden = state.parts.length === 1;  // the bar at the bottom plays the whole text
     get(".split").onclick = () => {
-      const at = area.selectionStart, first = part.text.slice(0, at).trim(), rest = part.text.slice(at).trim();
-      if (!first || !rest) return say(status, "יש להציב את הסמן באמצע הטקסט, במקום הפיצול.");
+      const at = area.selectionStart, cut = skipped(part.text).some(([a, b]) => a < at && at < b);
+      // inside a passage not read: each side keeps it closed, so that neither side starts reading it
+      const first = part.text.slice(0, at).trim() + (cut ? "⟧" : ""), rest = (cut ? "⟦" : "") + part.text.slice(at).trim();
+      if (!part.text.slice(0, at).trim() || !part.text.slice(at).trim()) return say(status, "יש להציב את הסמן באמצע הטקסט, במקום הפיצול.");
       part.text = first;
-      state.parts.splice(i + 1, 0, newPart({ title: titleFrom(rest), text: rest, include: part.include }));
+      state.parts.splice(i + 1, 0, newPart({ title: titleFrom(spoken(rest)) || titleFrom(rest.replace(/[⟦⟧]/g, "")), text: rest, include: part.include }));
       drawParts();
     };
     get(".merge").hidden = i === state.parts.length - 1;
@@ -550,12 +583,12 @@ async function improve(parts) {
   }
   drawUsage();
 }
-$("refine").onclick = () => improve(state.parts.filter(p => p.include && p.text.trim()));
+$("refine").onclick = () => improve(state.parts.filter(p => p.include && spoken(p.text).trim()));
 $("refineMissed").onclick = () => improve(stillMissed());
 
 /* The whole text: one recording, used both for listening and for downloading */
 function wanted() {
-  const parts = state.parts.filter(p => p.include && p.text.trim()).map(({ title, text }) => ({ title, text }));
+  const parts = state.parts.map(p => ({ ...p, text: spoken(p.text) })).filter(p => p.include && p.text.trim()).map(({ title, text }) => ({ title, text }));
   return JSON.stringify({ ...settings(), name: state.name, parts });
 }
 const current = () => state.recording && state.recording.made === wanted() ? state.recording : null;

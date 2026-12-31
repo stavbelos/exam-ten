@@ -474,8 +474,17 @@ export async function refine(parts, wishes, signal, onStep = () => {}) {
   const skill = await fetch("refine_skill.txt").then(r => { if (!r.ok) throw 0; return r.text(); })
     .catch(() => { throw new Error("הדף לא נטען במלואו. יש לבדוק את החיבור לאינטרנט ולרענן."); });
   const lines = new Map(parts.map(p => [p.id, p.text.split("\n")])), batches = [{ size: 0, parts: {} }];
+  const silent = new Set();  // lines all inside ⟦ ⟧: the teacher chose not to read them, so they need not be improved
+  for (const [id, all] of lines) {
+    let off = false;
+    all.forEach((line, n) => {
+      let heard = "";
+      for (const c of line) { if (c === "⟦") off = true; else if (c === "⟧") off = false; else if (!off) heard += c; }
+      if (!hasWords(heard)) silent.add(`${id}/${n}`);
+    });
+  }
   for (const [id, all] of lines) all.forEach((line, n) => {
-    if (!line.trim()) return;
+    if (!line.trim() || silent.has(`${id}/${n}`)) return;
     if (batches.at(-1).size && batches.at(-1).size + letters(line) > MAX_CHARS) batches.push({ size: 0, parts: {} });
     (batches.at(-1).parts[id] ||= {})[n] = line;
     batches.at(-1).size += letters(line);
@@ -501,6 +510,7 @@ export async function refine(parts, wishes, signal, onStep = () => {}) {
     const { tokens } = await ask({
       model: TEXT,
       input: skill + (wishes.trim() ? `\n\nThe teacher's own instructions for this text (they come before rules 1-3):\n${wishes.trim()}` : "")
+        + (/[⟦⟧]/.test(JSON.stringify(batch.parts)) ? "\n\nText between ⟦ and ⟧ is not read aloud: leave it and the signs exactly as they are." : "")
         + "\n\nThe questionnaire parts:\n" + JSON.stringify(Object.entries(batch.parts).map(([id, x]) => ({ id: +id, lines: x }))),
       response_format: { type: "text", mime_type: "application/json", schema: SCHEMA },
       generation_config: { thinking_level: "low" },
@@ -513,7 +523,9 @@ export async function refine(parts, wishes, signal, onStep = () => {}) {
   const changes = new Map(answers.flatMap(a => a.changes)), notes = answers.flatMap(a => a.notes), suggestions = [];
   for (const [id, old] of lines) {
     const found = old.flatMap((line, n) => {
-      const fresh = line.trim() && changes.get(`${id}/${n}`);
+      const signs = s => s.replace(/[^⟦⟧]/g, "");
+      let fresh = line.trim() && changes.get(`${id}/${n}`);
+      if (fresh && signs(fresh) !== signs(line)) fresh = "";  // the change moved what is not to be read: the line stays as it was
       return [...(n ? ["\n"] : []), ...(fresh ? pieces(line, fresh) : [line])];
     });
     const about = notes.filter(n => n.id === id).map(n => (old[n.line] ? `${old[n.line].trim().split(/\s+/).slice(0, 6).join(" ")}… - ` : "") + n.note.trim());
