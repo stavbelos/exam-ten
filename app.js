@@ -4,6 +4,7 @@ import * as google from "./google.js";
 import { log, logging, since } from "./log.js";
 import { zipSync } from "./lib/fflate.js";
 import { narrowQuery } from "./a11y.js";
+import { hasWords } from "./hebrew.js";
 
 const $ = id => document.getElementById(id);
 const PRIVACY = "הקובץ נקרא בדפדפן שלך ולא נשמר באתר. טקסט השאלון נשלח ל-Google. בשימוש חינמי Google רשאית להשתמש בו לשיפור מוצריה, ובודקים אנושיים עשויים לקרוא אותו. אין להעלות מבחן חסוי או פרטים אישיים של תלמידים."
@@ -42,12 +43,126 @@ const settings = () => ({ voice: $("voice").value, gender: $("gender").value, sp
 /* Parts */
 function stopPreview() {
   player.pause();
-  if (previewButton) previewButton.textContent = "האזנה";
+  if (previewButton) previewButton.textContent = previewButton.dataset.label;
   previewButton = null;
+  drawPick();
 }
 player.onended = stopPreview;
+let lastPreview = { key: "", url: "" };
+const forget = button => { delete button.dataset.ready; button.textContent = button.dataset.label; };
+
+/** Reads text aloud with the button that asked for it; the button then stops it. event: the log line. */
+async function preview(button, text, status, event) {
+  button.dataset.label ||= button.textContent;
+  const same = previewButton === button;
+  stopPreview();
+  if (same) return;
+  full.pause();
+  if (button.dataset.ready) {  // made already, but the browser would not start it by itself: this click may
+    delete button.dataset.ready;
+    try { await player.play(); previewButton = button; button.textContent = "עצירה"; say(status, ""); }
+    catch (err) { say(status, err.message, true); }
+    return;
+  }
+  button.disabled = true;
+  const started = Date.now(), key = JSON.stringify([text, settings()]);
+  try {
+    if (lastPreview.key !== key) {  // the same text again is played from memory, without using the quota
+      say(status, "מכין הקראה…");
+      const { blob, seconds } = await google.record([text], settings(), new AbortController().signal);
+      log(event, { details: `${seconds} שניות הקלטה, ${letterCount([text])} אותיות`, seconds: since(started) });
+      URL.revokeObjectURL(lastPreview.url);
+      lastPreview = { key, url: URL.createObjectURL(blob) };
+    }
+    stopPreview();
+    player.src = lastPreview.url;
+    document.querySelectorAll("[data-ready]").forEach(forget);
+    try { await player.play(); }
+    catch (err) {
+      if (err.name !== "NotAllowedError") throw err;
+      // iPhone: after a long wait the browser does not start sound without a new tap
+      button.dataset.ready = "1";
+      button.textContent = "▶ השמעה";
+      say(status, "ההקראה מוכנה. לחיצה על \"▶ השמעה\" תתחיל אותה.");
+      return;
+    }
+    previewButton = button;
+    button.textContent = "עצירה";
+    say(status, "");
+  } catch (err) {
+    say(status, err.message, true);
+    log(event + " נכשלה", { error: err.message, seconds: since(started) });
+  } finally {
+    button.disabled = false;
+    drawUsage();
+    drawPick();
+  }
+}
+
+/* A passage selected in one part: listen to it, keep it out of the reading, or make it a part of its own */
+const titleFrom = text => text.trim().split("\n")[0].split(/\s+/).slice(0, 5).join(" ").slice(0, 40);
+let picked = null;  // {i, from, to} in state.parts[i].text
+function watchPick(area, i) {
+  const check = () => requestAnimationFrame(() => {
+    if (document.activeElement !== area) return;
+    const from = area.selectionStart, to = area.selectionEnd;
+    if (to > from && hasWords(area.value.slice(from, to))) picked = { i, from, to };
+    else if (picked?.i === i || !picked) picked = null;
+    drawPick();
+  });
+  for (const name of ["select", "mouseup", "keyup", "touchend", "focus", "input"]) area.addEventListener(name, check);
+  area.addEventListener("selectionchange", check);  // where supported: the handles dragged on a phone
+}
+document.addEventListener("selectionchange", () => {
+  const area = document.activeElement;
+  if (area?.matches?.(".part textarea")) area.dispatchEvent(new Event("selectionchange"));
+});
+function drawPick() {
+  const bar = $("pick"), busy = previewButton === $("pickListen") || $("pickListen").disabled || $("pickListen").dataset.ready;
+  if (!picked && !busy) { bar.hidden = true; return; }
+  bar.hidden = false;
+  bar.style.bottom = ($("dock").hidden ? 0 : $("dock").offsetHeight) + 10 + "px";
+  if (picked) {
+    const text = state.parts[picked.i].text.slice(picked.from, picked.to);
+    $("pickWhat").textContent = `הקטע המסומן (${letterCount([text]).toLocaleString("he")} אותיות):`;
+  }
+  const u = google.usage().speech, left = Math.max(0, u.limit - u.used);
+  $("pickCost").textContent = `האזנה לקטע משתמשת בבקשה אחת מהמכסה היומית, כמו הקלטה. נשארו היום כ-${left}.`;
+  $("pickCost").classList.toggle("error", left <= 2);
+  $("pickSkip").disabled = $("pickOwn").disabled = !picked;
+}
+document.addEventListener("pointerdown", e => {  // a click elsewhere puts the bar away, unless it is reading
+  if (!picked || e.target.closest("#pick, .part textarea")) return;
+  picked = null; drawPick();
+});
+$("pickClose").onclick = () => { picked = null; if (previewButton === $("pickListen")) stopPreview(); forget($("pickListen")); say($("pickStatus"), ""); drawPick(); };
+$("pickListen").onclick = () => {
+  if (!picked && !$("pickListen").dataset.ready && previewButton !== $("pickListen")) return;
+  const text = picked ? state.parts[picked.i].text.slice(picked.from, picked.to) : "";
+  preview($("pickListen"), text, $("pickStatus"), "האזנה לקטע");
+};
+/** Cuts part i into what is before, the passage and what is after; the passage gets these settings. */
+function cutOut(as) {
+  const { i, from, to } = picked, part = state.parts[i];
+  const before = part.text.slice(0, from).trim(), middle = part.text.slice(from, to).trim(), after = part.text.slice(to).trim();
+  const made = [];
+  if (before) made.push({ ...part, text: before });
+  made.push(newPart({ title: as.title || titleFrom(middle), text: middle, include: as.include }));
+  if (after) made.push(newPart({ title: titleFrom(after), text: after, include: part.include }));
+  if (!before) made[0].id = part.id;
+  state.parts.splice(i, 1, ...made);
+  picked = null;
+  drawParts();
+  const k = i + (before ? 1 : 0), el = $("parts").children[k];
+  say(el.querySelector(".status"), as.note);
+  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+$("pickSkip").onclick = () => picked && cutOut({ title: "לא להקריא", include: false,
+  note: "הקטע הזה לא יוקרא. כדי להחזיר אותו, מסמנים שוב \"להקריא\"." });
+$("pickOwn").onclick = () => picked && cutOut({ include: true, note: "הקטע הזה הוא עכשיו חלק נפרד." });
 
 function drawParts() {
+  picked = null;
   stopPreview();
   $("parts").replaceChildren(...state.parts.map((part, i) => {
     const el = $("partTemplate").content.cloneNode(true).firstElementChild;
@@ -62,57 +177,18 @@ function drawParts() {
     area.oninput = () => {
       part.text = area.value; fit();
       const listen = get(".listen");
-      if (listen.dataset.ready) { delete listen.dataset.ready; listen.textContent = "האזנה"; }  // the sound made is of the old text
+      if (listen.dataset.ready) forget(listen);  // the sound made is of the old text
     };
     requestAnimationFrame(fit);
+    watchPick(area, i);
 
-    get(".listen").onclick = async e => {
-      const button = e.currentTarget, same = previewButton === button;
-      stopPreview();
-      if (same) return;
-      full.pause();
-      if (button.dataset.ready) {  // made already, but the browser would not start it by itself: this click may
-        delete button.dataset.ready;
-        try { await player.play(); previewButton = button; button.textContent = "עצירה"; say(status, ""); }
-        catch (err) { say(status, err.message, true); }
-        return;
-      }
-      button.disabled = true;
-      say(status, "מכין הקראה…");
-      const started = Date.now();
-      try {
-        const { blob, seconds } = await google.record([part.text], settings(), new AbortController().signal);
-        log("האזנה לחלק", { details: `${seconds} שניות הקלטה, ${letterCount([part.text])} אותיות`, seconds: since(started) });
-        stopPreview();
-        URL.revokeObjectURL(player.src);
-        player.src = URL.createObjectURL(blob);
-        for (const other of document.querySelectorAll(".listen[data-ready]")) { delete other.dataset.ready; other.textContent = "האזנה"; }
-        try { await player.play(); }
-        catch (err) {
-          if (err.name !== "NotAllowedError") throw err;
-          // iPhone: after a long wait the browser does not start sound without a new tap
-          button.dataset.ready = "1";
-          button.textContent = "▶ השמעה";
-          say(status, "ההקראה מוכנה. לחיצה על \"▶ השמעה\" תתחיל אותה.");
-          button.disabled = false;
-          return drawUsage();
-        }
-        previewButton = button;
-        button.textContent = "עצירה";
-        say(status, "");
-      } catch (err) {
-        say(status, err.message, true);
-        log("האזנה לחלק נכשלה", { error: err.message, seconds: since(started) });
-      }
-      button.disabled = false;
-      drawUsage();
-    };
+    get(".listen").onclick = e => preview(e.currentTarget, part.text, status, "האזנה לחלק");
     get(".listen").hidden = state.parts.length === 1;  // the bar at the bottom plays the whole text
     get(".split").onclick = () => {
       const at = area.selectionStart, first = part.text.slice(0, at).trim(), rest = part.text.slice(at).trim();
       if (!first || !rest) return say(status, "יש להציב את הסמן באמצע הטקסט, במקום הפיצול.");
       part.text = first;
-      state.parts.splice(i + 1, 0, newPart({ title: part.title + " (המשך)", text: rest }));
+      state.parts.splice(i + 1, 0, newPart({ title: titleFrom(rest), text: rest, include: part.include }));
       drawParts();
     };
     get(".merge").hidden = i === state.parts.length - 1;
@@ -125,7 +201,7 @@ function drawParts() {
   }));
 }
 
-const newPart = p => ({ id: state.nextId++, title: p.title, text: p.text, include: true });
+const newPart = p => ({ id: state.nextId++, title: p.title, text: p.text, include: p.include ?? true });
 
 async function load(text, read, source) {
   if (state.parts.length && !confirm("לפתוח שאלון חדש? השינויים בטקסט הנוכחי יימחקו.")) return;
