@@ -59,7 +59,11 @@ function drawParts() {
     get(".include").onchange = e => { part.include = e.target.checked; el.classList.toggle("off", !part.include); };
     area.value = part.text;
     const fit = () => { area.style.height = "auto"; area.style.height = area.scrollHeight + 4 + "px"; };
-    area.oninput = () => { part.text = area.value; fit(); };
+    area.oninput = () => {
+      part.text = area.value; fit();
+      const listen = get(".listen");
+      if (listen.dataset.ready) { delete listen.dataset.ready; listen.textContent = "האזנה"; }  // the sound made is of the old text
+    };
     requestAnimationFrame(fit);
 
     get(".listen").onclick = async e => {
@@ -67,6 +71,12 @@ function drawParts() {
       stopPreview();
       if (same) return;
       full.pause();
+      if (button.dataset.ready) {  // made already, but the browser would not start it by itself: this click may
+        delete button.dataset.ready;
+        try { await player.play(); previewButton = button; button.textContent = "עצירה"; say(status, ""); }
+        catch (err) { say(status, err.message, true); }
+        return;
+      }
       button.disabled = true;
       say(status, "מכין הקראה…");
       const started = Date.now();
@@ -76,7 +86,17 @@ function drawParts() {
         stopPreview();
         URL.revokeObjectURL(player.src);
         player.src = URL.createObjectURL(blob);
-        await player.play();
+        for (const other of document.querySelectorAll(".listen[data-ready]")) { delete other.dataset.ready; other.textContent = "האזנה"; }
+        try { await player.play(); }
+        catch (err) {
+          if (err.name !== "NotAllowedError") throw err;
+          // iPhone: after a long wait the browser does not start sound without a new tap
+          button.dataset.ready = "1";
+          button.textContent = "▶ השמעה";
+          say(status, "ההקראה מוכנה. לחיצה על \"▶ השמעה\" תתחיל אותה.");
+          button.disabled = false;
+          return drawUsage();
+        }
         previewButton = button;
         button.textContent = "עצירה";
         say(status, "");
