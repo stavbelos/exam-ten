@@ -135,16 +135,36 @@ document.addEventListener("selectionchange", () => {
   const area = document.activeElement;
   if (area?.matches?.(".part textarea")) area.dispatchEvent(new Event("selectionchange"));
 });
-/** Just above the phone's keyboard when it is open; otherwise just above the bar at the bottom. */
+/** Where the picked text is on the screen, measured on the layer behind its text box, which holds the same text. */
+function pickedBox() {
+  const back = picked && document.querySelectorAll(".part .text-back")[picked.i];
+  if (!back) return null;
+  const range = document.createRange(), walker = document.createTreeWalker(back, NodeFilter.SHOW_TEXT);
+  let at = 0, start = false, node;
+  while ((node = walker.nextNode())) {
+    const end = at + node.length;
+    if (!start && picked.from <= end) { range.setStart(node, picked.from - at); start = true; }
+    if (start && picked.to <= end) { range.setEnd(node, picked.to - at); return range.getBoundingClientRect(); }
+    at = end;
+  }
+  return null;
+}
+/** Just above the phone's keyboard when it is open, otherwise just above the bar at the bottom;
+ * at the top of the screen instead when that would cover the picked text. */
 function placePick() {
   const bar = $("pick");
   if (bar.hidden) return;
   const view = window.visualViewport, under = view ? Math.max(0, innerHeight - view.height - view.offsetTop) : 0;
   const keyboard = under > 100, dock = $("dock").hidden || keyboard ? 0 : $("dock").getBoundingClientRect().height;
-  bar.style.bottom = under + dock + 8 + "px";
+  const bottom = under + dock + 8, top = (view ? view.offsetTop : 0) + 8, high = bar.offsetHeight;
+  const box = pickedBox(), low = innerHeight - bottom - high;  // where the bar's top edge is at the bottom
+  const up = box && box.height && box.bottom > low - 8 && box.top < low + high && box.top > top + high + 8;
+  bar.style.top = up ? top + "px" : "auto";
+  bar.style.bottom = up ? "auto" : bottom + "px";
 }
 window.visualViewport?.addEventListener("resize", placePick);
 window.visualViewport?.addEventListener("scroll", placePick);
+addEventListener("scroll", placePick, { passive: true });
 new ResizeObserver(placePick).observe($("dock"));
 function drawPick() {
   const bar = $("pick"), busy = previewButton === $("pickListen") || $("pickListen").disabled || $("pickListen").dataset.ready;
