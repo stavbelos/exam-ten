@@ -94,8 +94,9 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) hidde
 const KEEP_OPEN = " חשוב להשאיר את הדף פתוח על המסך עד הסוף.";
 /* A failure that may pass by itself (Google busy, a cut connection); trying the same request later makes sense */
 const passing = text => Object.assign(new Error(text), { passing: true });
-/* Waits before each new try when Google is busy. The text is the heart of the site, so it is given about five minutes */
-const WAITS = { text: [20, 40, 60, 90, 90], speechLimit: [20, 45], speech: [20] };
+/* Waits before each new try when Google is busy. A refused try seems to count against the daily limit too (the usage
+ * page counted them), and tries after the third hardly ever went through, so there are few of them */
+const WAITS = { text: [30, 60], speechLimit: [20, 45], speech: [20] };
 /* Milliseconds without any news from Google before a request counts as stuck. Audio arrives every few seconds;
  * the text model may think for a while before it writes. */
 const STALL = { speech: 150000, text: 420000 };
@@ -191,12 +192,13 @@ async function ask(payload, signal, onDelta, onRestart = () => null) {
       exhausted(kind, +(text.match(/"quotaValue"\s*:\s*"?(\d+)/) || [])[1]);
       throw new Error("המכסה היומית החינמית של Google נגמרה. היא מתחדשת בסביבות 10:00 בבוקר.");
     }
+    counted(0);  // refused, but it seems to be counted against the daily limit all the same
     // a limit per minute needs more than a minute to pass; a busy model often needs a few minutes
     const waits = kind === "text" ? WAITS.text : r.status === 429 ? WAITS.speechLimit : WAITS.speech, wait = waits[busy++];
     report(kind, `Google ${r.status === 429 ? "חוסמת זמנית" : "עמוסה"}${wait ? `, מחכה ${wait} שניות ומנסה שוב` : " גם בניסיון האחרון"} (${state()})`, raw);
     if (!wait) throw passing(r.status === 429
       ? "Google עדיין חוסמת בקשות בגלל מגבלת השימוש החינמי. אפשר לנסות שוב בעוד כמה דקות. אם זה נמשך, כנראה שהמכסה היומית נגמרה, והיא מתחדשת בסביבות 10:00 בבוקר."
-      : kind === "text" ? "Google עמוסה כרגע, גם אחרי כמה דקות של ניסיונות. אפשר לנסות שוב מאוחר יותר, או להמשיך להקלטה בלי שיפור."
+      : kind === "text" ? "Google עמוסה כרגע, גם אחרי כמה ניסיונות. אפשר לנסות שוב מאוחר יותר, או להמשיך להקלטה בלי שיפור."
       : "השירות של Google אינו זמין כרגע. אפשר לנסות שוב מאוחר יותר.");
     for (let left = wait; left > 0; left--) {
       live.status(`Google עמוסה. מנסה שוב בעוד ${left} שניות (ניסיון ${busy + 1} מתוך ${waits.length + 1})…`);
@@ -435,7 +437,7 @@ export async function record(texts, settings, signal, onProgress = () => {}) {
   for (const [i, text] of requests.entries()) {
     const expected = letters(text) / 10;
     let made;
-    try {
+    try {
       made = await speakOne(text, settings, signal, s => onProgress((i + Math.min(s / expected, .98)) / requests.length, i + 1, requests.length));
     } catch (err) {
       if (signal.aborted && i) err.partial = { done: i, all: requests.length, make: () => finish(i, new AbortController().signal) };
