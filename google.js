@@ -101,10 +101,10 @@ const WAITS = { text: [20, 40, 60, 90, 90], speechLimit: [20, 45], speech: [20] 
 const STALL = { speech: 150000, text: 420000 };
 
 /** One request, streamed so that a long answer does not time out. Calls onDelta for each piece, and onRestart
- * before trying again after an answer that broke off; returns {cut, tokens}.
+ * before trying again after an answer that broke off: it may give {payload, kept} to ask only for the rest; returns {cut, tokens}.
  * When Google is busy it waits and tries the same model again. A lighter model was tried for the text and dropped:
  * on a real questionnaire it missed most of the corrections. */
-async function ask(payload, signal, onDelta, onRestart = () => {}) {
+async function ask(payload, signal, onDelta, onRestart = () => null) {
   const key = load("key"), kind = payload.model === SPEECH ? "speech" : "text";
   if (!key) throw new Error("יש להזין קודם מפתח אישי.");
   const model = payload.model;
@@ -166,11 +166,13 @@ async function ask(payload, signal, onDelta, onRestart = () => {}) {
       finally { counted(tokens); done(); }
       if (!problem && !end) problem = "התשובה נגמרה בלי סיום מסודר";
       if (!problem) return { cut: end === "incomplete", tokens };
-      report(kind, `התשובה נקטעה באמצע${again ? ", מנסה שוב" : " גם בניסיון החוזר"} (${state()})`, problem);
-      const advice = hidden() ? KEEP_OPEN : "";
+      const advice = hidden() ? KEEP_OPEN : "", where = state();
+      // the part that came in whole is kept, and only the rest is asked for again
+      const rest = again ? onRestart(payload) : null;
+      report(kind, `התשובה נקטעה באמצע${!again ? " גם בניסיון החוזר" : rest ? `, ממשיך מהמקום שנקטע (נשמרו ${rest.kept})` : ", מנסה שוב"} (${where})`, problem);
       if (!again--) throw passing((dropped ? "החיבור ל-Google נקטע באמצע" : "Google הפסיקה באמצע") + ", והתוצאה לא נשמרה. אפשר לנסות שוב בעוד כמה דקות." + advice);
-      onRestart();
-      live.status((dropped ? "החיבור נקטע באמצע. מנסה שוב מההתחלה…" : "Google הפסיקה באמצע. מנסה שוב מההתחלה…") + advice);
+      if (rest) payload = rest.payload;
+      live.status((dropped ? "החיבור נקטע באמצע. " : "Google הפסיקה באמצע. ") + (rest ? "ממשיך מהמקום שנקטע…" : "מנסה שוב מההתחלה…") + advice);
       await sleep(5000, signal);
       continue;
     }
@@ -294,6 +296,70 @@ export function blockStarts(audio, ats, size) {
     return after = near ? at(near) : Math.max(g, after + .5);
   });
 }
+/* A request cut in the middle: keep the blocks that came in whole, and ask again only for the rest */
+const BREATH = .15;  // seconds of the reader's silence kept before the voice, where the rest is joined on
+const heardLetters = text => (text.replace(/<[^>]*>/g, "").match(/[\p{L}\p{N}]/gu) || []).length;  // letters and digits the reader says
+/** How much of the audio that came in before a cut to keep: {blocks: blocks heard to their end, samples} or null.
+ * lengths: letters in each block of the request. The blocks are laid on the silences: each ends at one, at a
+ * reading pace that may change from block to block (a passage is read faster than a question), and the longest
+ * silences are taken. It is kept only if that is clear: each pause between blocks is longer by a third than every
+ * pause inside the blocks next to it, and than every pause after the last one. Otherwise nothing is kept, and the request is asked for again from its start. */
+export function resumePoint(audio, lengths) {
+  const runs = silences(audio), n = lengths.length, m = runs.length;
+  if (n < 2 || !m) return null;
+  const long = r => (r.to - r.from) / RATE;
+  const fits = (letters, from, to) => { const pace = letters / Math.max((to - from) / RATE, .05); return pace >= 4 && pace <= 15; };
+  // best[k][a]: the best way to end block k-1 at silence a; the score is the pauses' lengths (in log)
+  const best = [null, runs.map(r => fits(lengths[0], 0, r.from) ? { score: Math.log(long(r)), back: -1 } : null)];
+  for (let k = 2; k < n; k++) best[k] = runs.map((r, a) => {
+    let top = null;
+    for (let b = 0; b < a; b++) {
+      const prev = best[k - 1][b];
+      if (prev && fits(lengths[k - 1], runs[b].to, r.from) && (!top || prev.score > top.score)) top = { score: prev.score, back: b };
+    }
+    return top && { score: top.score + Math.log(long(r)), back: top.back };
+  });
+  for (let k = n - 1; k >= 1; k--) {
+    let end = -1;
+    best[k].forEach((c, a) => { if (c && (end < 0 || c.score > best[k][end].score)) end = a; });
+    if (end < 0) continue;
+    const ends = [end];  // the silence that ends each block, first block first
+    for (let j = k; j > 1; j--) ends.unshift(best[j][ends[0]].back);
+    // the rest came in only in part: not longer than its letters allow
+    if ((audio.length - runs[end].to) / RATE > lengths[k] / 4 + .5) continue;
+    const clear = ends.every((e, j) => {
+      const inside = runs.filter((_, x) => x > (j ? ends[j - 1] : -1) && x < e), bound = long(runs[e]) * .75;
+      return inside.every(r => long(r) < bound && (!j || long(r) < long(runs[ends[j - 1]]) * .75));
+    }) && runs.filter((_, x) => x > end).every(r => long(r) < long(runs[end]) * .75);
+    if (!clear) continue;
+    // the reader's own pause, kept; if the cut came in the middle of it, as long as such a pause usually is
+    const r = runs[end], pause = r.to >= audio.length - RATE / 20 ? Math.max(long(r), 1.5) : Math.min(long(r), 3);
+    return { blocks: k, samples: r.from + Math.round((pause - BREATH) * RATE) };
+  }
+  return null;
+}
+/** The audio kept, then the rest: the rest's own silence at the start is cut down to a breath, so that the pause
+ * between them is as long as the reader's pause was. */
+export function stitch(kept, rest) {
+  if (!kept.length) return rest;
+  let peak = 0;
+  for (let i = 0; i < rest.length; i += 7) peak = Math.max(peak, Math.abs(rest[i]));
+  const quiet = Math.max(peak * .04, 200), step = RATE / 100;
+  let voice = 0;
+  for (; voice < rest.length; voice += step) {
+    let sum = 0;
+    const end = Math.min(voice + step, rest.length);
+    for (let j = voice; j < end; j++) sum += rest[j] * rest[j];
+    if (Math.sqrt(sum / (end - voice)) >= quiet) break;
+  }
+  const from = Math.max(0, voice - Math.round(BREATH * RATE)), out = new Int16Array(kept.length + rest.length - from);
+  out.set(kept);
+  out.set(rest.subarray(from), kept.length);
+  const fade = Math.min(RATE / 100, kept.length, out.length - kept.length);  // no click where they meet
+  for (let i = 0; i < fade; i++) { out[kept.length - 1 - i] *= i / fade; out[kept.length + i] *= i / fade; }
+  return out;
+}
+
 const titleOf = text => {
   const first = text.split("\n")[0].trim();
   return first.length <= 50 ? first : first.slice(0, 50).replace(/\s+\S*$/, "") + "…";
@@ -304,31 +370,45 @@ const recent = new Map();  // latest recordings, in memory only: repeating one d
 // The voice sometimes said "long pause" aloud instead of pausing
 const TAGS_SILENT = " Tags in angle brackets, such as <long pause>, are directions: follow them silently and never say them.";
 
+/** pace: letters a second heard so far in this recording, when known; it helps to find where a cut answer may go on. */
 async function speakOne(text, { voice, gender, speed }, signal, onSeconds) {
   const known = JSON.stringify([text, voice, gender, speed]);
   if (recent.has(known)) return { ...recent.get(known), tokens: 0 };
-  const pace = speed < .95 ? "slowly" : speed > 1.05 ? "at a brisk pace" : "at a measured pace";
+  const style = speed < .95 ? "slowly" : speed > 1.05 ? "at a brisk pace" : "at a measured pace";
   const listener = { m: " Address a male student.", f: " Address a female student." }[gender] || "";
-  const chunks = [];
-  let size = 0;
-  const { cut, tokens } = await ask({
+  const body = text => ({
     model: SPEECH,
     input: [{ type: "user_input", content: [{ type: "text", text,
-      annotations: [{ type: "speech_metadata", style: `Clear, calm exam reader, ${pace}.${listener}${TAGS_SILENT}` }] }] }],
+      annotations: [{ type: "speech_metadata", style: `Clear, calm exam reader, ${style}.${listener}${TAGS_SILENT}` }] }] }],
     response_format: { type: "audio", mime_type: "audio/l16", sample_rate: RATE },
     generation_config: { speech_config: [{ voice }] },
-  }, signal, delta => {
+  });
+  const chunks = [];
+  let size = 0, kept = new Int16Array(0), left = text.split(LONG_PAUSE);  // kept: blocks heard whole before a cut; left: the blocks still to come
+  const heard = () => {
+    const all = new Uint8Array(size - size % 2);
+    let at = 0;
+    for (const c of chunks) { all.set(c.subarray(0, all.length - at), at); at += c.length; if (at >= all.length) break; }
+    return new Int16Array(all.buffer);
+  };
+  const { cut, tokens } = await ask(body(text), signal, delta => {
     if (delta.type !== "audio" || !delta.data) return;
     const bytes = Uint8Array.from(atob(delta.data), c => c.charCodeAt(0));
     chunks.push(bytes);
     size += bytes.length;
-    onSeconds(size / 2 / RATE);
-  }, () => { chunks.length = 0; size = 0; onSeconds(0); });
+    onSeconds((kept.length * 2 + size) / 2 / RATE);
+  }, () => {
+    const point = resumePoint(heard(), left.map(heardLetters));
+    if (point) {
+      const mine = new Int16Array(point.samples);  // silence added if the cut came in the middle of the pause
+      mine.set(heard().subarray(0, point.samples));
+      kept = stitch(kept, mine); left = left.slice(point.blocks);
+    }
+    chunks.length = 0; size = 0; onSeconds(kept.length / RATE);
+    return point && { payload: body(left.join(LONG_PAUSE)), kept: `${Math.round(kept.length / RATE)} שניות, ${point.blocks} קטעים` };
+  });
   if (!size) throw new Error("Google לא החזירה הקלטה. אפשר לנסות שוב.");
-  const all = new Uint8Array(size + size % 2);
-  let at = 0;
-  for (const c of chunks) { all.set(c, at); at += c.length; }
-  const made = { audio: new Int16Array(all.buffer), cut };
+  const made = { audio: stitch(kept, heard()), cut };
   if (recent.size >= 3) recent.delete(recent.keys().next().value);
   recent.set(known, made);
   return { ...made, tokens };
@@ -355,7 +435,7 @@ export async function record(texts, settings, signal, onProgress = () => {}) {
   for (const [i, text] of requests.entries()) {
     const expected = letters(text) / 10;
     let made;
-    try {
+    try {
       made = await speakOne(text, settings, signal, s => onProgress((i + Math.min(s / expected, .98)) / requests.length, i + 1, requests.length));
     } catch (err) {
       if (signal.aborted && i) err.partial = { done: i, all: requests.length, make: () => finish(i, new AbortController().signal) };
